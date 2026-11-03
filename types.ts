@@ -193,6 +193,8 @@ export interface DailyItinerary {
     icon: 'food' | 'activity' | 'travel';
     /** Feature 3: Optional pre-computed explanation for this recommendation */
     explanation?: ActivityExplanation;
+    /** Feature 4: Actual execution data for Planned vs Actual learning */
+    actualExecution?: ActivityExecution;
   }[];
 }
 
@@ -214,6 +216,51 @@ export interface ActivityExplanation {
   summary: string;
   /** Structured list of factual reasons (2-4 items) */
   reasons: ExplanationReason[];
+}
+
+// --- Feature 4: Planned vs Actual Trip Learning ---
+
+export type ActivityExecutionStatus = 'completed' | 'skipped' | 'started_late' | 'finished_early' | 'not_visited';
+
+export interface ActivityExecution {
+  status: ActivityExecutionStatus;
+  actualStartTime?: string;
+  actualEndTime?: string;
+  actualDurationMinutes?: number;
+  delayMinutes?: number;
+  durationDifferenceMinutes?: number;
+  userRating?: number; // 1-5
+  userNote?: string;
+  recordedAt: string;
+}
+
+export interface DayExecutionSummary {
+  dayNumber: number;
+  plannedCount: number;
+  completedCount: number;
+  skippedCount: number;
+  averageDelayMinutes: number;
+  averageExtraMinutes: number;
+}
+
+export interface TripExecutionSummary {
+  activitiesPlanned: number;
+  activitiesCompleted: number;
+  activitiesSkipped: number;
+  averageStartDelayMinutes: number;
+  averageExtraActivityMinutes: number;
+  onTimeActivitiesCount: number;
+  daySummaries: DayExecutionSummary[];
+}
+
+export interface LearnedUserBehavior {
+  observationCount: number;
+  isStable: boolean; // true if observationCount >= 3
+  typicalStartDelayMinutes?: number;
+  frequentlySkippedCategories: string[];
+  frequentlyCompletedCategories: string[];
+  categoryDurationDeltas: Record<string, number>; // category -> avg extra mins
+  summaryText: string;
 }
 
 export interface VisaRequirement {

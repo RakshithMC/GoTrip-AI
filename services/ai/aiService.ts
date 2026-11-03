@@ -263,6 +263,8 @@ export class AIService {
         budgetMin?: number;
         budgetMax?: number;
       };
+      /** Feature 4: Learned behavioral travel patterns */
+      learnedBehavior?: import('../../types').LearnedUserBehavior;
     },
     options?: AIRequestOptions
   ): Promise<any> {

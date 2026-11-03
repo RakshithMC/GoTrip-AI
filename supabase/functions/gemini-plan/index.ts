@@ -236,12 +236,16 @@ RETURN FORMAT — pure JSON, no markdown, exactly this shape:
       );
     }
 
-    const { preferences } = payload || {};
+    const { preferences, learnedBehavior } = payload || {};
     if (preferences) {
       const likes = Array.isArray(preferences.likes) && preferences.likes.length > 0 ? preferences.likes.join(", ") : "General";
       const dislikes = Array.isArray(preferences.dislikes) && preferences.dislikes.length > 0 ? preferences.dislikes.join(", ") : "None";
       const style = preferences.travelStyle || "Balanced";
       promptText += `\nUSER LEARNED PREFERENCES CONTEXT: Preferred Categories: [${likes}]. Disliked Categories: [${dislikes}]. Travel Style: ${style}. Emphasize places matching user likes and minimize/avoid places matching user dislikes.`;
+    }
+
+    if (learnedBehavior && typeof learnedBehavior === 'object' && learnedBehavior.isStable) {
+      promptText += `\nREAL-WORLD EXECUTION BEHAVIOR CONTEXT (Feature 4 Learned Patterns): ${learnedBehavior.summaryText || ''}. When suggesting activities or schedules, take into account these observed travel pacing habits.`;
     }
 
     let responseData: any;

@@ -47,6 +47,8 @@ export interface ItineraryActivity {
   longitude?: number;
   /** Feature 3: Optional explanation for this recommendation */
   explanation?: ActivityExplanation;
+  /** Feature 4: Actual execution data */
+  actualExecution?: import('../types').ActivityExecution;
 }
 
 // ─── Replan Request & Result ──────────────────────────────────────────────────

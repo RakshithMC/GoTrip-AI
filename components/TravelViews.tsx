@@ -5,6 +5,7 @@ import { MOCK_DB, formatCurrency, getTranslation, CURRENCIES, getCountryCurrency
 import { generateAttractionSummary } from '../services/geminiService';
 import { Attraction, UserProfile, Notification, DreamTripResult, UserPreferences } from '../types';
 import { SettingsModal } from './Modals';
+import { TripExecutionSummaryModal } from './TripExecutionSummaryModal';
 import { supabase } from '../services/supabaseClient';
 import { recordPreferenceFeedback } from '../services/preferenceService';
 import { ExplanationModal } from './ExplanationModal';
@@ -781,6 +782,7 @@ export const RestaurantDetailView: React.FC<ViewProps & { id: string }> = ({ nav
 
 export const MyPlansView: React.FC<ViewProps & { plans: DreamTripResult[]; onViewPlan: (plan: DreamTripResult) => void; onOpenPlanner: () => void }> = ({ navigate, userProfile, plans, onViewPlan, onOpenPlanner }) => {
   const t = (key: string) => getTranslation(userProfile.language, key);
+  const [summaryTrip, setSummaryTrip] = useState<DreamTripResult | null>(null);
   
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900 pb-24 font-sans">
@@ -796,7 +798,7 @@ export const MyPlansView: React.FC<ViewProps & { plans: DreamTripResult[]; onVie
             <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">{t('no_plans')}</h3>
             <p className="text-gray-500 dark:text-gray-400 max-w-xs mx-auto mb-8">{t('no_plans_sub')}</p>
             <button onClick={onOpenPlanner} className="bg-blue-600 text-white px-8 py-3 rounded-xl font-bold hover:bg-blue-700 transition-colors shadow-lg shadow-blue-500/20">
-              {t('go_to_planner')}
+              {t('Go to Planner')}
             </button>
           </div>
         ) : (
@@ -826,7 +828,17 @@ export const MyPlansView: React.FC<ViewProps & { plans: DreamTripResult[]; onVie
                         ))}
                       </div>
                     </div>
-                    <div className="flex justify-end pt-4 md:pt-0">
+                    <div className="flex items-center justify-end gap-3 pt-4 md:pt-0">
+                      <button 
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSummaryTrip(plan);
+                        }}
+                        className="text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 px-3 py-1.5 rounded-xl hover:bg-emerald-100 transition-colors"
+                      >
+                        Planned vs Actual
+                      </button>
                       <button className="text-sm font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1">
                         {t('view_details')} <ChevronRight size={16} />
                       </button>
@@ -836,6 +848,15 @@ export const MyPlansView: React.FC<ViewProps & { plans: DreamTripResult[]; onVie
               </div>
             ))}
           </div>
+        )}
+
+        {summaryTrip && (
+          <TripExecutionSummaryModal
+            isOpen={!!summaryTrip}
+            onClose={() => setSummaryTrip(null)}
+            trip={summaryTrip}
+            allUserTrips={plans}
+          />
         )}
       </div>
     </div>

@@ -18,7 +18,10 @@ import { CountryGuideSection } from './CountryGuideModal';
 import { CURRENCIES, formatCurrency } from '../services/data';
 import ReplanModal from './ReplanModal';
 import { ExplanationModal } from './ExplanationModal';
+import { RecordActualModal } from './RecordActualModal';
+import { TripExecutionSummaryModal } from './TripExecutionSummaryModal';
 import { buildActivityExplanation } from '../services/explanationService';
+import { recordActivityExecution } from '../services/executionService';
 import { ItineraryActivity } from '../services/replanService';
 import { updateItineraryInDatabase } from '../services/tripService';
 
@@ -564,6 +567,36 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
     dayIndex: number;
   } | null>(null);
 
+  // ── Feature 4: Planned vs Actual execution tracking state ─────────────────
+  const [actualTarget, setActualTarget] = useState<{
+    activity: any;
+    activityIndex: number;
+    dayIndex: number;
+    dayNumber: number;
+  } | null>(null);
+
+  const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
+
+  const handleSaveActualExecution = async (exec: import('../types').ActivityExecution) => {
+    if (!actualTarget || !tripResult) return;
+    const { dayNumber, activityIndex } = actualTarget;
+
+    const res = await recordActivityExecution({
+      userId: userId || 'local_user',
+      trip: tripResult,
+      dayNumber,
+      activityIndex,
+      execution: exec,
+    });
+
+    if (res.success && res.updatedTrip) {
+      setTripResult(res.updatedTrip);
+      if (onUpdatePlan) {
+        onUpdatePlan(res.updatedTrip);
+      }
+    }
+  };
+
   const currency = CURRENCIES.find(c => c.code === userProfile.currency) || CURRENCIES[0];
   const [tripInput, setTripInput] = useState<DreamTripInput>({ 
     departureLocation: null, 
@@ -573,16 +606,16 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
     budget: 200000, 
     travelers: 1, 
     theme: 'Relax',
-    needsFlight: false,
-    needsAccommodation: false,
-    needsItinerary: false
+    needsFlight: true,
+    needsAccommodation: true,
+    needsItinerary: true
   });
 
   const tabs = ['Overview'];
-  if (tripInput.needsItinerary) tabs.push('Itinerary');
+  if (tripInput.needsItinerary || (tripResult?.itinerary && tripResult.itinerary.length > 0)) tabs.push('Itinerary');
   tabs.push('Route');
-  if (tripInput.needsAccommodation) tabs.push('Accommodation');
-  if (tripInput.needsFlight) tabs.push('Visa');
+  if (tripInput.needsAccommodation || tripResult?.hotel) tabs.push('Accommodation');
+  if (tripInput.needsFlight || tripResult?.visa || (tripResult?.flights && (tripResult.flights.outbound?.length > 0 || tripResult.flights.return?.length > 0))) tabs.push('Visa');
 
   useEffect(() => {
     if (isOpen) {
@@ -590,6 +623,12 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
         setTripResult(initialPlan);
         setStep('result');
         setActiveTab('Overview');
+        setTripInput(prev => ({
+          ...prev,
+          needsFlight: !!(initialPlan.flights && (initialPlan.flights.outbound?.length > 0 || initialPlan.flights.return?.length > 0)),
+          needsAccommodation: !!initialPlan.hotel,
+          needsItinerary: !!(initialPlan.itinerary && initialPlan.itinerary.length > 0),
+        }));
       } else {
         // Reset state for a fresh generation session
         setStep('input');
@@ -601,7 +640,10 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
         if (initialDestination) {
           setTripInput(prev => ({
             ...prev,
-            destinationLocation: initialDestination
+            destinationLocation: initialDestination,
+            needsFlight: true,
+            needsAccommodation: true,
+            needsItinerary: true,
           }));
         } else {
           setTripInput({ 
@@ -612,9 +654,9 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
             budget: 200000, 
             travelers: 1, 
             theme: 'Relax',
-            needsFlight: false,
-            needsAccommodation: false,
-            needsItinerary: false
+            needsFlight: true,
+            needsAccommodation: true,
+            needsItinerary: true
           });
         }
       }
@@ -1337,7 +1379,7 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
                                             </div>
                                         </div>
 
-                                            {tripInput.needsFlight && (
+                                            {(tripInput.needsFlight || (tripResult.flights && (tripResult.flights.outbound?.length > 0 || tripResult.flights.return?.length > 0))) && (
                                                 <div className="bg-white dark:bg-slate-800 p-4 rounded-[1.5rem] border border-slate-100 dark:border-slate-700 shadow-sm">
                                                     <h3 className="text-base font-black text-slate-900 dark:text-white mb-3 flex items-center gap-2">
                                                         <Plane className="text-[#4F46E5]" size={20} /> Flight Summary
@@ -1426,6 +1468,25 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
 
                                 {activeTab === 'Itinerary' && (
                                     <div className="max-w-3xl mx-auto space-y-4 pb-24 p-4">
+                                        {/* Feature 4: Planned vs Actual summary pill banner */}
+                                        <div className="flex items-center justify-between p-3.5 bg-gradient-to-r from-emerald-500/10 via-indigo-500/10 to-purple-500/10 border border-emerald-500/20 dark:border-emerald-500/30 rounded-2xl">
+                                            <div className="flex items-center gap-2">
+                                                <div className="p-1.5 bg-emerald-500 text-white rounded-lg">
+                                                    <Clock size={16} />
+                                                </div>
+                                                <div>
+                                                    <h5 className="text-xs font-black text-slate-900 dark:text-white leading-tight">Planned vs Actual Trip Tracking</h5>
+                                                    <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">Record what actually happened during your travel</p>
+                                                </div>
+                                            </div>
+                                            <button
+                                                onClick={() => setIsSummaryModalOpen(true)}
+                                                className="px-3 py-1.5 bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/60 rounded-xl text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-900/30 transition-all shadow-xs"
+                                            >
+                                                View Summary
+                                            </button>
+                                        </div>
+
                                         {(tripResult.itinerary || []).map((day, i) => (
                                             <div key={i} className="bg-white dark:bg-slate-800 p-4 rounded-[1.5rem] border border-slate-100 dark:border-slate-700 shadow-sm">
                                                 <div className="flex justify-between items-center mb-4 pb-2 border-b border-slate-50 dark:border-slate-700">
@@ -1439,47 +1500,105 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
                                                     {(day.activities || []).map((act, j) => {
                                                         const isReplanned = !!(act as any).isReplanned;
                                                         return (
-                                                            <div key={`${day.day || i}-${j}`} className={`flex gap-4 p-4 rounded-[1.25rem] relative transition-all ${isReplanned ? 'bg-emerald-50/70 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/60 shadow-sm' : 'bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800'}`}>
-                                                                <div className="text-[#4F46E5] font-black text-[10px] uppercase tracking-widest pt-1 w-16 shrink-0">{act.time}</div>
-                                                                <div className="flex-1 min-w-0">
-                                                                    <div className="flex items-start justify-between gap-3">
-                                                                        <div className="min-w-0 flex-1">
-                                                                            <div className="flex items-center gap-2 flex-wrap mb-0.5">
-                                                                                <p className="font-black text-sm text-[#1E293B] dark:text-white leading-snug">{act.name}</p>
-                                                                                {isReplanned && (
-                                                                                    <span className="inline-block text-[9px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest bg-emerald-100 dark:bg-emerald-900/40 px-2 py-0.5 rounded-md">
-                                                                                        ✓ Replanned
-                                                                                    </span>
-                                                                                )}
-                                                                            </div>
-                                                                            <p className="text-xs text-[#64748B] dark:text-slate-400 font-medium leading-relaxed mt-0.5">{act.description}</p>
-                                                                        </div>
-                                                                        <div className="shrink-0 flex items-center gap-1.5">
-                                                                            {/* Feature 3: Why this? action button */}
-                                                                            <button
-                                                                                onClick={() => handleOpenExplanation(act, day.day || (i + 1), day.title)}
-                                                                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/25 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-700/60 rounded-xl transition-all shadow-xs hover:scale-[1.02] active:scale-[0.98]"
-                                                                                title="Understand why this activity was recommended"
-                                                                            >
-                                                                                <Sparkles size={13} className="text-blue-600 dark:text-blue-400" />
-                                                                                <span>Why this?</span>
-                                                                            </button>
+                                                            <div key={`${day.day || i}-${j}`} className={`flex gap-3 p-4 rounded-[1.25rem] relative transition-all ${isReplanned ? 'bg-emerald-50/70 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/60 shadow-sm' : 'bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800'}`}>
+                                                                {/* Time column — fixed width, never shrinks */}
+                                                                <div className="text-[#4F46E5] font-black text-[10px] uppercase tracking-widest pt-1 w-[52px] shrink-0">{act.time}</div>
 
-                                                                            {/* Clear, always-visible Replan action button for EVERY activity */}
-                                                                            <button
-                                                                                onClick={() => setReplanTarget({
+                                                                {/* Content column — takes all remaining space */}
+                                                                <div className="flex-1 min-w-0">
+                                                                    {/* Row 1: Activity name + replanned badge */}
+                                                                    <div className="flex items-center gap-2 flex-wrap mb-0.5">
+                                                                        <p className="font-black text-sm text-[#1E293B] dark:text-white leading-snug">{act.name}</p>
+                                                                        {isReplanned && (
+                                                                            <span className="inline-block text-[9px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest bg-emerald-100 dark:bg-emerald-900/40 px-2 py-0.5 rounded-md">
+                                                                                ✓ Replanned
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+
+                                                                    {/* Row 2: Description — full width, no button competition */}
+                                                                    <p className="text-xs text-[#64748B] dark:text-slate-400 font-medium leading-relaxed mt-0.5 mb-2">{act.description}</p>
+
+                                                                    {/* Row 3: Action toolbar — own row, buttons right-aligned */}
+                                                                    <div className="flex items-center gap-1.5 flex-wrap justify-end pt-2 border-t border-slate-100 dark:border-slate-800/60">
+                                                                        {/* Feature 4: Record Actual Travel button */}
+                                                                        <button
+                                                                            onClick={() => setActualTarget({
+                                                                                activity: act,
+                                                                                activityIndex: j,
+                                                                                dayIndex: i,
+                                                                                dayNumber: day.day || (i + 1),
+                                                                            })}
+                                                                            className={`whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl transition-all shadow-xs hover:scale-[1.02] active:scale-[0.98] border ${
+                                                                                act.actualExecution
+                                                                                    ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-900/25 border-emerald-300 dark:border-emerald-700'
+                                                                                    : 'text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/25 border-indigo-200 dark:border-indigo-700/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
+                                                                            }`}
+                                                                            title="Record actual arrival, duration and status"
+                                                                        >
+                                                                            <CheckCircle size={13} className={act.actualExecution ? 'text-emerald-600 dark:text-emerald-400' : 'text-indigo-600 dark:text-indigo-400'} />
+                                                                            <span>{act.actualExecution ? 'Actual ✓' : 'Record Actual'}</span>
+                                                                        </button>
+
+                                                                        {/* Feature 3: Why this? action button */}
+                                                                        <button
+                                                                            onClick={() => handleOpenExplanation(act, day.day || (i + 1), day.title)}
+                                                                            className="whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/25 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-700/60 rounded-xl transition-all shadow-xs hover:scale-[1.02] active:scale-[0.98]"
+                                                                            title="Understand why this activity was recommended"
+                                                                        >
+                                                                            <Sparkles size={13} className="text-blue-600 dark:text-blue-400" />
+                                                                            <span>Why this?</span>
+                                                                        </button>
+
+                                                                        {/* Feature 2: Always-visible Replan action button */}
+                                                                        <button
+                                                                            onClick={() => setReplanTarget({
                                                                                 activity: act as ItineraryActivity,
                                                                                 activityIndex: j,
                                                                                 dayIndex: i,
                                                                             })}
-                                                                            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/25 hover:bg-amber-100 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-700/60 rounded-xl transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+                                                                            className="whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/25 hover:bg-amber-100 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-700/60 rounded-xl transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98]"
                                                                             title="Can't visit this stop? Click to replan with AI"
                                                                         >
                                                                             <RefreshCw size={13} className="text-amber-600 dark:text-amber-400" />
                                                                             <span>Replan</span>
-                                                                            </button>
-                                                                        </div>
+                                                                        </button>
                                                                     </div>
+
+                                                                    {/* Feature 4: Compact Actual execution preview — below toolbar, only when recorded */}
+                                                                    {act.actualExecution && (
+                                                                        <div className="mt-2 pt-2 border-t border-slate-200/60 dark:border-slate-800/80 flex items-center justify-between flex-wrap gap-2 text-[11px] font-bold">
+                                                                            <div className="flex items-center gap-2 flex-wrap">
+                                                                                <span className={`px-2 py-0.5 rounded-md uppercase tracking-wider text-[9px] ${
+                                                                                    act.actualExecution.status === 'completed'
+                                                                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                                                                        : act.actualExecution.status === 'skipped'
+                                                                                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                                                                                        : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                                                                                }`}>
+                                                                                    {act.actualExecution.status.replace('_', ' ')}
+                                                                                </span>
+                                                                                {act.actualExecution.actualStartTime && (
+                                                                                    <span className="text-slate-600 dark:text-slate-300">
+                                                                                        Actual: {act.actualExecution.actualStartTime}
+                                                                                        {act.actualExecution.actualEndTime ? ` – ${act.actualExecution.actualEndTime}` : ''}
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                            <div className="flex items-center gap-2 text-slate-500 flex-wrap">
+                                                                                {act.actualExecution.delayMinutes !== undefined && (
+                                                                                    <span className={act.actualExecution.delayMinutes > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                                                                                        Delay: {act.actualExecution.delayMinutes > 0 ? `+${act.actualExecution.delayMinutes}` : act.actualExecution.delayMinutes}m
+                                                                                    </span>
+                                                                                )}
+                                                                                {act.actualExecution.actualDurationMinutes !== undefined && (
+                                                                                    <span>
+                                                                                        {act.actualExecution.actualDurationMinutes}m dur
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                        </div>
+                                                                    )}
                                                                 </div>
                                                             </div>
                                                         );
@@ -1680,6 +1799,27 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
           itemIcon={explanationTarget.activity.icon}
           explanation={explanationTarget.explanation}
           title={explanationTarget.activity.isReplanned ? "Why this replacement?" : "Why this was recommended"}
+        />
+      )}
+
+      {/* Feature 4: Record Actual Activity Execution Modal */}
+      {actualTarget && tripResult && (
+        <RecordActualModal
+          isOpen={!!actualTarget}
+          onClose={() => setActualTarget(null)}
+          activityName={actualTarget.activity.name}
+          plannedTime={actualTarget.activity.time}
+          currentExecution={actualTarget.activity.actualExecution}
+          onSave={handleSaveActualExecution}
+        />
+      )}
+
+      {/* Feature 4: Planned vs Actual Trip Execution Summary Modal */}
+      {isSummaryModalOpen && tripResult && (
+        <TripExecutionSummaryModal
+          isOpen={isSummaryModalOpen}
+          onClose={() => setIsSummaryModalOpen(false)}
+          trip={tripResult}
         />
       )}
     </div>
