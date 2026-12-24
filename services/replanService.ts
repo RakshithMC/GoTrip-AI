@@ -15,9 +15,10 @@
 
 import { AIService } from './ai/aiService';
 import { AIRequestOptions } from './ai/aiTypes';
-import { UserPreferences, ActivityExplanation } from '../types';
+import { UserPreferences, ActivityExplanation, LearnedUserBehavior } from '../types';
 import { fetchRouteData } from './geminiService';
 import { buildReplanExplanation } from './explanationService';
+import { optimizeDayItinerary } from './itineraryOptimizer';
 
 // ─── Disruption Reasons ───────────────────────────────────────────────────────
 
@@ -28,6 +29,8 @@ export const DISRUPTION_REASONS = [
   { id: 'expensive', label: 'Too expensive' },
   { id: 'not_interested', label: 'Not interested' },
   { id: 'closed', label: 'Closed' },
+  { id: 'weather', label: 'Weather conditions unsuitable' },
+  { id: 'less_time', label: 'Less time available' },
   { id: 'other', label: 'Other' },
 ] as const;
 
@@ -74,6 +77,10 @@ export interface ReplanRequest {
   disruptionNotes?: string;
   /** User preferences from Feature 1 */
   userPreferences?: UserPreferences | null;
+  /** Feature 4: Aggregated learned behavior (used ONLY when isStable === true) */
+  learnedBehavior?: LearnedUserBehavior | null;
+  /** Stage 4: User-reported remaining time in minutes (for 'less_time' disruption) */
+  remainingMinutes?: number;
   /** Trip theme */
   theme?: string;
 }
@@ -85,6 +92,8 @@ export interface ReplanResult {
   estimatedBudgetImpact: number | null;
   travelTimeFromPrev?: string;
   travelTimeToNext?: string;
+  /** Stage 4: Scheduling warnings detected by Stage 3 optimizer */
+  scheduleWarnings?: string[];
   /** Feature 3: Structured explanation for this replacement */
   explanation?: ActivityExplanation;
 }
@@ -155,6 +164,8 @@ export const generateReplan = async (
     disruptionReason,
     disruptionNotes,
     userPreferences,
+    learnedBehavior,
+    remainingMinutes,
     theme,
   } = request;
 
@@ -178,9 +189,25 @@ export const generateReplan = async (
 
   const reasonLabel =
     DISRUPTION_REASONS.find(r => r.id === disruptionReason)?.label || disruptionReason;
-  const fullReason = disruptionNotes
-    ? `${reasonLabel}: ${disruptionNotes}`
-    : reasonLabel;
+
+  let fullReason: string = reasonLabel;
+  if (disruptionReason === 'weather') {
+    fullReason = disruptionNotes
+      ? `User-reported weather disruption (${disruptionNotes}). Prefer indoor or weather-suitable alternatives based on available activity info (no live weather data assumed).`
+      : 'User-reported weather disruption. Prefer indoor or weather-suitable alternatives based on available activity info (no live weather data assumed).';
+  } else if (disruptionReason === 'less_time') {
+    const timeNote =
+      typeof remainingMinutes === 'number' && remainingMinutes > 0
+        ? `User has approximately ${remainingMinutes} minutes remaining.`
+        : 'User has less time available than planned.';
+    fullReason = disruptionNotes ? `${timeNote} ${disruptionNotes}` : timeNote;
+  } else if (disruptionNotes) {
+    fullReason = `${reasonLabel}: ${disruptionNotes}`;
+  }
+
+  // Only forward learned behavior when backed by >= 3 consistent observations
+  const stableLearnedBehavior =
+    learnedBehavior && learnedBehavior.isStable ? learnedBehavior : undefined;
 
   const result = await AIService.replanActivity({
     originalActivity,
@@ -193,6 +220,7 @@ export const generateReplan = async (
     fullReason,
     theme,
     preferences: preferencesPayload,
+    learnedBehavior: stableLearnedBehavior,
   }, options);
 
   // Try to enrich with OSRM travel times (non-blocking)
@@ -202,6 +230,25 @@ export const generateReplan = async (
     result.replacement.longitude,
     nextActivity
   );
+
+  // Check schedule integrity using Stage 3 optimizer (without mutating locked/completed stops)
+  const simulatedDay = dayActivities.map((act, idx) =>
+    idx === activityIndex
+      ? {
+          ...result.replacement,
+          isReplanned: true,
+          durationMinutes:
+            disruptionReason === 'less_time' &&
+            typeof remainingMinutes === 'number' &&
+            remainingMinutes > 0
+              ? Math.min(remainingMinutes, 90)
+              : undefined,
+        }
+      : act
+  );
+  const optCheck = optimizeDayItinerary(simulatedDay, {
+    tripPace: userPreferences?.tripPace,
+  });
 
   // Feature 3: Build structured, grounded explanation for the replacement
   const structuredExplanation = buildReplanExplanation(
@@ -218,12 +265,30 @@ export const generateReplan = async (
     result.replacement.icon
   );
 
+  // Append strictly grounded Stage 4 explanation reasons when applicable
+  if (disruptionReason === 'less_time' && typeof remainingMinutes === 'number' && remainingMinutes > 0) {
+    structuredExplanation.reasons.push({
+      factor: 'schedule',
+      label: `Targeted to fit your reported ~${remainingMinutes} min available window`,
+      supported: true,
+    });
+  }
+  if (stableLearnedBehavior) {
+    structuredExplanation.reasons.push({
+      factor: 'learned_behavior',
+      label: `Considered your stable pacing history (${stableLearnedBehavior.observationCount} observations)`,
+      supported: true,
+    });
+  }
+
   if (result.reason) {
     structuredExplanation.summary = result.reason;
   }
 
   const replacementWithExplanation: ItineraryActivity = {
     ...result.replacement,
+    isReplanned: true,
+    replanReason: reasonLabel,
     explanation: structuredExplanation,
   };
 
@@ -232,6 +297,7 @@ export const generateReplan = async (
     replacement: replacementWithExplanation,
     travelTimeFromPrev: osrmTimes.fromPrev,
     travelTimeToNext: osrmTimes.toNext,
+    scheduleWarnings: optCheck.warnings,
     explanation: structuredExplanation,
   };
 };
@@ -250,17 +316,23 @@ export const maybeRecordReplanFeedback = async (
   if (disruptionReason !== 'not_interested') return;
 
   try {
-    const { recordPreferenceFeedback } = await import('./preferenceService');
-    // Infer category from activity icon or name — use a simple heuristic
+    const { recordPreferenceSignal } = await import('./preferenceLearningService');
     const categoryGuess =
       originalActivity.icon === 'food'
         ? 'Food'
         : originalActivity.icon === 'travel'
         ? 'Travel'
         : 'Culture';
-    await recordPreferenceFeedback(userId, categoryGuess, 'dislike');
+    // Stage 7: Record raw negative signal instead of immediately overwriting explicit preferences
+    await recordPreferenceSignal({
+      userId,
+      category: categoryGuess,
+      signalType: 'replan_not_interested',
+      source: 'replan',
+      activityName: originalActivity.name,
+    });
   } catch (err) {
     // Non-fatal; preference learning should not block replanning
-    console.warn('[replanService] Could not record preference feedback:', err);
+    console.warn('[replanService] Could not record preference signal:', err);
   }
 };

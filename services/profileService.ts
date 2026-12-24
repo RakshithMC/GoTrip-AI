@@ -32,6 +32,40 @@ export const mapUserProfileToDb = (profile: UserProfile) => {
   };
 };
 
+export const ensureUserProfile = async (
+  userId: string,
+  emailFallback?: string,
+  nameFallback?: string
+): Promise<UserProfile | null> => {
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .upsert(
+        {
+          id: userId,
+          email: emailFallback || '',
+          display_name: nameFallback || '',
+          currency: 'INR',
+          language: 'English',
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      )
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      console.error('[profileService] Error creating profile row:', error);
+      return null;
+    }
+
+    return data ? mapDbToUserProfile(data, emailFallback, nameFallback) : null;
+  } catch (err) {
+    console.error('[profileService] Unexpected error creating profile row:', err);
+    return null;
+  }
+};
+
 export const getCurrentProfile = async (
   userId: string,
   emailFallback?: string,
@@ -49,8 +83,10 @@ export const getCurrentProfile = async (
       return null;
     }
 
+    // Auto-create the missing profile row in public.profiles if the user is authenticated
+    // (covers cases where the DB trigger wasn't applied or ran before the user signed up)
     if (!data) {
-      return null;
+      return await ensureUserProfile(userId, emailFallback, nameFallback);
     }
 
     return mapDbToUserProfile(data, emailFallback, nameFallback);
@@ -66,23 +102,26 @@ export const updateCurrentProfile = async (
 ): Promise<{ success: boolean; data?: UserProfile; error?: string }> => {
   try {
     const updateData = mapUserProfileToDb(profile);
-    
-    // Perform explicit update on public.profiles
+
+    // Use upsert so saving always creates the row if missing instead of silently affecting 0 rows
     const { data, error } = await supabase
       .from('profiles')
-      .update(updateData)
-      .eq('id', userId)
+      .upsert(
+        {
+          id: userId,
+          ...updateData,
+        },
+        { onConflict: 'id' }
+      )
       .select()
       .maybeSingle();
 
-    if (error) {
-      console.error('[profileService] Error updating profile:', error);
+    if (error || !data) {
+      console.error('[profileService] Error saving profile:', error);
       return { success: false, error: 'Unable to save your profile. Please try again.' };
     }
 
-    // Verify returned record from database
-    const verifiedProfile = data ? mapDbToUserProfile(data, profile.email, profile.displayName) : profile;
-    return { success: true, data: verifiedProfile };
+    return { success: true, data: mapDbToUserProfile(data, profile.email, profile.displayName) };
   } catch (err: any) {
     console.error('[profileService] Unexpected error updating profile:', err);
     return { success: false, error: 'Unable to save your profile. Please try again.' };

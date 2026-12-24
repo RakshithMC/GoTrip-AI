@@ -30,81 +30,91 @@ export const TopNav: React.FC<TopNavProps> = ({
   const displayName = authUser?.user_metadata?.full_name || authUser?.email?.split('@')[0] || 'My Account';
 
   return (
-    <nav className="hidden md:flex items-center justify-between px-8 py-3 bg-white dark:bg-slate-800 shadow-sm sticky top-0 z-40 transition-colors h-[80px]">
-      <div
-        className="flex items-center gap-3 cursor-pointer select-none hover:opacity-90 transition-opacity"
-        onClick={() => navigate('home')}
-      >
-        <img
-          src="https://cdn.phototourl.com/member/2026-09-26-05eff847-7d0c-46b8-b7a0-a986dc4170f0.png"
-          alt="GoTrip AI Logo"
-          className="h-[50px] w-auto object-contain"
-          referrerPolicy="no-referrer"
-        />
-        <span className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          GoTrip AI
-        </span>
-      </div>
-
-      <div className="flex items-center gap-4">
-        <button
+    <nav className="hidden md:block bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800 shadow-xs sticky top-0 z-40 transition-colors">
+      <div className="max-w-7xl mx-auto px-6 lg:px-10 h-[76px] flex items-center justify-between gap-6">
+        <div
+          className="flex items-center gap-3 cursor-pointer select-none hover:opacity-90 transition-opacity shrink-0"
           onClick={() => navigate('home')}
-          className={`font-medium hover:text-blue-600 capitalize transition-colors ${
-            currentRoute === 'home' ? 'text-blue-600' : 'text-gray-500 dark:text-gray-400'
-          }`}
         >
-          {t('nav_home')}
-        </button>
+          <img
+            src="https://cdn.phototourl.com/member/2026-09-26-05eff847-7d0c-46b8-b7a0-a986dc4170f0.png"
+            alt="GoTrip AI Logo"
+            className="h-[46px] w-auto object-contain"
+            referrerPolicy="no-referrer"
+          />
+          <span className="text-xl lg:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+            GoTrip AI
+          </span>
+        </div>
 
-        <button
-          onClick={() => navigate('my-plans')}
-          className={`font-medium hover:text-blue-600 capitalize transition-colors ${
-            currentRoute === 'my-plans' ? 'text-blue-600' : 'text-gray-500 dark:text-gray-400'
-          }`}
-        >
-          {t('nav_my_plans')}
-        </button>
-
-        <button
-          onClick={() => navigate('itinerary')}
-          className={`font-medium hover:text-blue-600 capitalize transition-colors ${
-            currentRoute === 'itinerary' ? 'text-blue-600' : 'text-gray-500 dark:text-gray-400'
-          }`}
-        >
-          {t('nav_wishlist')}
-        </button>
-
-        <button
-          onClick={openEmergency}
-          className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-full font-medium flex items-center gap-2 shadow-md transition-colors text-sm"
-        >
-          <Phone size={16} /> {t('nav_emergency')}
-        </button>
-
-        {isLoggedIn ? (
-          <div className="relative">
-            <button
-              onClick={() => navigate('profile')}
-              className={`px-4 py-2 rounded-full font-bold transition-colors text-sm flex items-center gap-2 shadow-sm border ${
-                currentRoute === 'profile'
-                  ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-slate-700 dark:text-blue-300'
-                  : 'bg-blue-50 dark:bg-slate-700 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-slate-600 border-blue-100 dark:border-slate-600'
-              }`}
-            >
-              <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">
-                {displayName.charAt(0).toUpperCase()}
-              </div>
-              <span className="max-w-[120px] truncate">{displayName}</span>
-            </button>
-          </div>
-        ) : (
+        <div className="flex items-center gap-1.5 lg:gap-2">
           <button
-            onClick={onOpenAuthModal}
-            className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-full font-bold transition-all text-sm shadow-md shadow-blue-500/20 active:scale-95"
+            onClick={() => navigate('home')}
+            className={`px-3.5 py-2 rounded-xl text-sm font-bold capitalize transition-colors ${
+              currentRoute === 'home'
+                ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+            }`}
           >
-            Log In / Sign Up
+            {t('nav_home')}
           </button>
-        )}
+
+          <button
+            onClick={() => navigate('my-plans')}
+            className={`px-3.5 py-2 rounded-xl text-sm font-bold capitalize transition-colors ${
+              currentRoute === 'my-plans'
+                ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {t('nav_my_plans')}
+          </button>
+
+          <button
+            onClick={() => navigate('itinerary')}
+            className={`px-3.5 py-2 rounded-xl text-sm font-bold capitalize transition-colors ${
+              currentRoute === 'itinerary'
+                ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {t('nav_wishlist')}
+          </button>
+
+          <div className="w-px h-6 bg-slate-200 dark:bg-slate-700 mx-2 hidden lg:block" />
+
+          <button
+            onClick={openEmergency}
+            className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-full font-bold flex items-center gap-2 shadow-sm transition-colors text-sm shrink-0"
+          >
+            <Phone size={15} /> {t('nav_emergency')}
+          </button>
+
+          {isLoggedIn ? (
+            <div className="relative ml-1">
+              <button
+                onClick={() => navigate('profile')}
+                className={`px-3.5 py-2 rounded-full font-bold transition-colors text-sm flex items-center gap-2 shadow-xs border shrink-0 ${
+                  currentRoute === 'profile'
+                    ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-slate-800 dark:text-blue-300 dark:border-blue-800'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <div className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center text-[11px] font-black">
+                  {displayName.charAt(0).toUpperCase()}
+                </div>
+                <span className="max-w-[130px] truncate">{displayName}</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={onOpenAuthModal}
+              className="ml-1 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-full font-bold transition-all text-sm shadow-md shadow-blue-500/20 active:scale-95 shrink-0"
+            >
+              Log In / Sign Up
+            </button>
+          )}
+        </div>
       </div>
     </nav>
   );

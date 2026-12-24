@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Clock, MapPin, Navigation, Star, Loader2, Sparkles, Calendar, ChevronRight, Map as MapIcon } from 'lucide-react';
 import { GeneratedPlace } from '../types';
-import { generateDayTripItinerary } from '../services/geminiService';
+import { AIService } from '../services/ai/aiService';
 
 interface DayTripPlannerProps {
   isOpen: boolean;
@@ -33,12 +33,26 @@ export const DayTripPlanner: React.FC<DayTripPlannerProps> = ({ isOpen, onClose,
     if (loading) return;
     setLoading(true);
     try {
-      const result = await generateDayTripItinerary(cityName, places, language);
-      setItinerary(result);
+      const result = await AIService.generateDayTripItinerary(cityName, places, language);
+      if (result && result.length > 0) {
+        setItinerary(result);
+        return;
+      }
     } catch (error) {
-      console.error(error);
+      console.warn("[DayTripPlanner] Remote AI error, generating local optimized plan:", error);
     } finally {
       setLoading(false);
+    }
+
+    // Resilient fallback from available places
+    if (places.length > 0) {
+      const scheduleTimes = ["09:00 AM", "11:30 AM", "02:00 PM", "04:30 PM", "07:00 PM"];
+      const curated = places.slice(0, 5).map((p, idx) => ({
+        time: scheduleTimes[idx] || "09:00 AM",
+        placeName: p.name,
+        activity: p.short_description || `Visit and explore the highlights of ${p.name}.`,
+      }));
+      setItinerary(curated);
     }
   };
 

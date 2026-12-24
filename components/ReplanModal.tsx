@@ -14,7 +14,7 @@
 import React, { useState, useCallback } from 'react';
 import { X, Loader2, AlertCircle, CheckCircle, RefreshCw, ChevronRight, Clock, DollarSign, MapPin, Sparkles, Navigation } from 'lucide-react';
 import { DISRUPTION_REASONS, DisruptionReasonId, ReplanResult, generateReplan, maybeRecordReplanFeedback, ItineraryActivity } from '../services/replanService';
-import { UserPreferences } from '../types';
+import { LearnedUserBehavior, UserPreferences } from '../types';
 
 interface ReplanModalProps {
   isOpen: boolean;
@@ -37,6 +37,9 @@ interface ReplanModalProps {
 
   /** Feature 1 preferences */
   userPreferences?: UserPreferences | null;
+
+  /** Feature 4 learned behavior (applied only when isStable === true) */
+  learnedBehavior?: LearnedUserBehavior | null;
 
   /** Authenticated user ID — for preference feedback */
   userId?: string;
@@ -62,6 +65,7 @@ const ReplanModal: React.FC<ReplanModalProps> = ({
   budget,
   theme,
   userPreferences,
+  learnedBehavior,
   userId,
   onApply,
   currencySymbol = '₹',
@@ -69,6 +73,7 @@ const ReplanModal: React.FC<ReplanModalProps> = ({
   const [phase, setPhase] = useState<Phase>('reason');
   const [selectedReason, setSelectedReason] = useState<DisruptionReasonId | null>(null);
   const [otherNotes, setOtherNotes] = useState('');
+  const [remainingMinutes, setRemainingMinutes] = useState<string>('120');
   const [replanResult, setReplanResult] = useState<ReplanResult | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -76,6 +81,7 @@ const ReplanModal: React.FC<ReplanModalProps> = ({
     setPhase('reason');
     setSelectedReason(null);
     setOtherNotes('');
+    setRemainingMinutes('120');
     setReplanResult(null);
     setErrorMsg('');
   }, []);
@@ -90,6 +96,8 @@ const ReplanModal: React.FC<ReplanModalProps> = ({
     setPhase('loading');
     setErrorMsg('');
     try {
+      const parsedRemaining =
+        selectedReason === 'less_time' ? Math.max(15, Number(remainingMinutes) || 0) : undefined;
       const result = await generateReplan({
         originalActivity: activity,
         activityIndex,
@@ -99,8 +107,13 @@ const ReplanModal: React.FC<ReplanModalProps> = ({
         dates,
         budget,
         disruptionReason: selectedReason,
-        disruptionNotes: selectedReason === 'other' ? otherNotes : undefined,
+        disruptionNotes:
+          selectedReason === 'other' || selectedReason === 'weather' || selectedReason === 'less_time'
+            ? otherNotes.trim() || undefined
+            : undefined,
+        remainingMinutes: parsedRemaining,
         userPreferences,
+        learnedBehavior,
         theme,
       });
       setReplanResult(result);
@@ -113,7 +126,7 @@ const ReplanModal: React.FC<ReplanModalProps> = ({
       );
       setPhase('error');
     }
-  }, [selectedReason, otherNotes, activity, activityIndex, dayNumber, dayActivities, destination, dates, budget, userPreferences, theme]);
+  }, [selectedReason, otherNotes, remainingMinutes, activity, activityIndex, dayNumber, dayActivities, destination, dates, budget, userPreferences, learnedBehavior, theme]);
 
   const handleApply = useCallback(() => {
     if (!replanResult) return;
@@ -192,6 +205,51 @@ const ReplanModal: React.FC<ReplanModalProps> = ({
                   ))}
                 </div>
               </div>
+
+              {/* Weather disruption note (user-reported; no live weather invented) */}
+              {selectedReason === 'weather' && (
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                    Weather condition (optional, user-reported)
+                  </p>
+                  <textarea
+                    value={otherNotes}
+                    onChange={e => setOtherNotes(e.target.value)}
+                    placeholder="e.g. Heavy rain, extreme heat, unsafe trail conditions…"
+                    rows={2}
+                    maxLength={200}
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white outline-none resize-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              )}
+
+              {/* Remaining time input for "Less time available" */}
+              {selectedReason === 'less_time' && (
+                <div className="space-y-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                      Remaining available time (minutes)
+                    </p>
+                    <input
+                      type="number"
+                      min={15}
+                      max={720}
+                      value={remainingMinutes}
+                      onChange={e => setRemainingMinutes(e.target.value)}
+                      placeholder="120"
+                      className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <textarea
+                    value={otherNotes}
+                    onChange={e => setOtherNotes(e.target.value)}
+                    placeholder="Optional note (e.g. Need to return to hotel by 6 PM)…"
+                    rows={2}
+                    maxLength={200}
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white outline-none resize-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              )}
 
               {/* Free-text for "Other" */}
               {selectedReason === 'other' && (

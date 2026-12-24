@@ -6,9 +6,11 @@ import { EmergencyModal, EditModal, ProfileEditModal, AddActionModal, UserContri
 import { SmartPlan } from './components/SmartPlan';
 import { CityGuideModal } from './components/CityGuideModal';
 import { CountryGuideModal } from './components/CountryGuideModal';
+import { HotelbedsMtlsTestPanel } from './components/HotelbedsMtlsTestPanel';
+import { HotelbedsSyncPanel } from './components/HotelbedsSyncPanel';
 import { AuthModal } from './components/auth/AuthModal';
 import { LandingPage } from './components/LandingPage';
-import { Attraction, UserProfile, Notification, DreamTripResult, UserPreferences } from './types';
+import { Attraction, UserProfile, Notification, DreamTripResult, UserPreferences, HotelDestination } from './types';
 import { getTranslation } from './services/data';
 import { ExternalLink, Trash2 } from 'lucide-react';
 import { supabase } from './services/supabaseClient';
@@ -36,6 +38,7 @@ function App() {
   const [routeParams, setRouteParams] = useState<any>({});
   const [navigationHistory, setNavigationHistory] = useState<{route: string, params: any}[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedHotelDestination, setSelectedHotelDestination] = useState<HotelDestination | null>(null);
   const [itinerary, setItinerary] = useState<Attraction[]>([]);
   
   // Auth state
@@ -454,6 +457,17 @@ function App() {
                 setQuery={setSearchQuery} 
                 userProfile={userProfile} 
                 handleSearch={handleSearch}
+                selectedHotelDestination={selectedHotelDestination}
+                onSelectHotelDestination={setSelectedHotelDestination}
+                onPlanHotelDestination={(dest) => {
+                  setSelectedHotelDestination(dest);
+                  setInitialPlannerDestination({
+                    name: `${dest.name}, ${dest.countryCode}`,
+                    lat: 0,
+                    lng: 0,
+                  });
+                  setIsSmartPlanOpen(true);
+                }}
               />
             )}
             
@@ -494,11 +508,14 @@ function App() {
             )}
 
             {currentRoute === 'itinerary' && (
-              <div className="max-w-4xl mx-auto px-4 py-4 pb-24 min-h-screen">
-                <div className="flex items-center justify-between mb-3">
-                  <h1 className="text-3xl font-bold text-gray-900 dark:text-white">{t('wishlist_title')}</h1>
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-6 md:py-10 pb-24 min-h-screen">
+                <div className="flex items-center justify-between mb-6">
+                  <div>
+                    <h1 className="text-2xl md:text-3xl font-black text-gray-900 dark:text-white tracking-tight">{t('wishlist_title')}</h1>
+                    <p className="hidden md:block text-sm text-slate-500 dark:text-slate-400 mt-1 font-medium">Saved places and attractions for your upcoming trips</p>
+                  </div>
                   {itinerary.length > 0 && (
-                    <span className="text-sm font-medium bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 px-3 py-1 rounded-full">
+                    <span className="text-sm font-bold bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 px-3.5 py-1.5 rounded-full">
                       {itinerary.length} {t('items')}
                     </span>
                   )}
@@ -506,36 +523,36 @@ function App() {
                 
                 {itinerary.length === 0 ? (
                   <div className="text-center py-20 bg-gray-50 dark:bg-slate-800 rounded-3xl border border-dashed border-gray-200 dark:border-slate-700">
-                     <div className="text-gray-400 mb-2">{t('No items saved')}</div>
+                     <div className="text-gray-400 mb-2 font-bold">{t('No items saved')}</div>
                      <div className="text-sm text-gray-500">{t('wishlist_empty')}</div>
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {itinerary.map(item => (
                       <div 
                         key={item.id} 
                         onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.name + ' ' + (item.address || ''))}`, '_blank')}
-                        className="flex bg-white dark:bg-slate-800 p-3 rounded-xl shadow-sm border border-gray-100 dark:border-slate-700 gap-3 transition-all hover:shadow-md cursor-pointer group"
+                        className="flex bg-white dark:bg-slate-800 p-3.5 rounded-2xl shadow-sm border border-gray-100 dark:border-slate-700 gap-3.5 transition-all hover:shadow-md cursor-pointer group"
                       >
-                        <div className="w-24 h-24 shrink-0 rounded-lg overflow-hidden bg-gray-100 dark:bg-slate-700">
+                        <div className="w-24 h-24 shrink-0 rounded-xl overflow-hidden bg-gray-100 dark:bg-slate-700">
                             <ImageWithFallback src={item.image} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
                         </div>
-                        <div className="flex-1 flex flex-col justify-between">
+                        <div className="flex-1 min-w-0 flex flex-col justify-between">
                           <div>
-                            <div className="flex justify-between items-start">
-                               <h3 className="font-bold text-gray-900 dark:text-white text-lg leading-tight group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">{item.name}</h3>
+                            <div className="flex justify-between items-start gap-2">
+                               <h3 className="font-bold text-gray-900 dark:text-white text-base leading-tight group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">{item.name}</h3>
                                <button 
                                  onClick={(e) => {
                                    e.stopPropagation();
                                    removeFromItinerary(item.id);
                                  }} 
-                                 className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 p-1.5 rounded-full transition-colors z-10 relative"
+                                 className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 p-1.5 rounded-full transition-colors z-10 relative shrink-0"
                                  title={t('remove')}
                                >
-                                  <Trash2 size={18} />
+                                  <Trash2 size={16} />
                                </button>
                             </div>
-                            <p className="text-sm text-blue-600 dark:text-blue-400 font-medium mb-1">{item.category}</p>
+                            <p className="text-xs text-blue-600 dark:text-blue-400 font-bold mb-1">{item.category}</p>
                             <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-1">{item.address}</p>
                           </div>
                           <div className="flex justify-end pt-2 items-center gap-4">
@@ -689,6 +706,9 @@ function App() {
         itinerary={itinerary}
         language={userProfile.language}
       />
+      {/* TEMPORARY diagnostic UI — only visible to authenticated users */}
+      {authUser && <HotelbedsMtlsTestPanel />}
+      {authUser && <HotelbedsSyncPanel />}
     </div>
   );
 }

@@ -12,7 +12,59 @@
  * - Returns 2–4 meaningful reasons per explanation.
  */
 
-import { ExplanationReason, ActivityExplanation, UserPreferences } from '../types';
+import {
+  ExplanationReason,
+  ExplanationEvidenceType,
+  ActivityExplanation,
+  UserPreferences,
+} from '../types';
+import type { BudgetBreakdownResult } from './budgetService';
+import type { InferredCategoryPreference } from './preferenceLearningService';
+import type { RankedHotelRecommendation } from './hotelRecommendationService';
+
+// ─── Stage 6: Evidence Classification (No arbitrary confidence percentages) ──
+
+export const EVIDENCE_TYPE_LABELS: Record<ExplanationEvidenceType, string> = {
+  verified_provider_data: 'Verified provider data',
+  database_information: 'Database information',
+  calculated_geographic_information: 'Calculated geographic information',
+  user_provided_information: 'User-provided information',
+  estimated_information: 'Estimated information',
+  unavailable_information: 'Unavailable information',
+};
+
+/**
+ * Maps a reason factor to its honest evidence classification.
+ */
+export function classifyReasonEvidence(factor: string): ExplanationEvidenceType {
+  switch (factor) {
+    case 'provider_data':
+    case 'verified_rate':
+      return 'verified_provider_data';
+    case 'route':
+    case 'geographic':
+      return 'calculated_geographic_information';
+    case 'user_preference':
+    case 'travel_style':
+    case 'trip_pace':
+    case 'theme':
+    case 'replan_context':
+    case 'learned_behavior':
+    case 'weather_user_reported':
+      return 'user_provided_information';
+    case 'budget':
+    case 'estimate':
+    case 'schedule':
+      return 'estimated_information';
+    case 'unavailable':
+      return 'unavailable_information';
+    case 'destination':
+    case 'category':
+    case 'database':
+    default:
+      return 'database_information';
+  }
+}
 
 // ─── Interest → Keyword Mapping ──────────────────────────────────────────────
 
@@ -304,4 +356,306 @@ export function buildReplanExplanation(
     travelTimeToNext,
     estimatedBudgetImpact,
   });
+}
+
+// ─── Stage 3: Grounded Itinerary Ordering Explanations ───────────────────────
+
+export interface OrderingExplanationInput {
+  reorderedByDistance: boolean;
+  distanceSavedKm?: number;
+  osrmLegCount?: number;
+  breaksAdded: number;
+  shiftedForOpeningHours: string[];
+  preservedUserLockedCount: number;
+  paceLabel: string;
+  maxRecommendedActivities: number;
+  actualActivityCount: number;
+}
+
+/**
+ * Generates concise, strictly grounded explanations for why a day's itinerary
+ * was ordered or paced a certain way. Only emits claims backed by real data.
+ */
+export function buildOrderingExplanations(input: OrderingExplanationInput): string[] {
+  const notes: string[] = [];
+
+  if (input.reorderedByDistance && typeof input.distanceSavedKm === 'number' && input.distanceSavedKm > 0.2) {
+    notes.push(
+      `Nearby attractions were grouped to reduce estimated straight-line travel by ~${input.distanceSavedKm.toFixed(1)} km.`
+    );
+  } else if (input.reorderedByDistance) {
+    notes.push('Nearby attractions were grouped to reduce unnecessary backtracking.');
+  }
+
+  if (input.osrmLegCount && input.osrmLegCount > 0) {
+    notes.push(`Travel times were enriched using OSRM routing for ${input.osrmLegCount} leg(s).`);
+  }
+
+  if (input.shiftedForOpeningHours.length > 0) {
+    notes.push(
+      `Adjusted timing to respect verified opening hours for: ${input.shiftedForOpeningHours.join(', ')}.`
+    );
+  }
+
+  if (input.breaksAdded > 0) {
+    notes.push(`Scheduled ${input.breaksAdded} rest break buffer(s) aligned with your ${input.paceLabel} pace.`);
+  }
+
+  if (input.preservedUserLockedCount > 0) {
+    notes.push(`Preserved ${input.preservedUserLockedCount} manually selected or replanned activity(s).`);
+  }
+
+  if (input.actualActivityCount > input.maxRecommendedActivities) {
+    notes.push(
+      `Contains ${input.actualActivityCount} activities (above the ${input.paceLabel} guideline of ${input.maxRecommendedActivities}).`
+    );
+  }
+
+  return notes;
+}
+
+/**
+ * Stage 6: Structured Explanation object for why a day's itinerary was ordered/paced a certain way.
+ */
+export function buildOrderingExplanationCard(
+  input: OrderingExplanationInput
+): ActivityExplanation {
+  const reasons: ExplanationReason[] = [];
+
+  if (input.reorderedByDistance) {
+    reasons.push({
+      factor: 'geographic',
+      label:
+        typeof input.distanceSavedKm === 'number' && input.distanceSavedKm > 0.2
+          ? `Consecutive stops were grouped geographically to reduce straight-line travel by ~${input.distanceSavedKm.toFixed(1)} km.`
+          : 'Nearby attractions were scheduled consecutively to reduce unnecessary backtracking.',
+      supported: true,
+      evidenceType: 'calculated_geographic_information',
+    });
+  }
+
+  if (input.osrmLegCount && input.osrmLegCount > 0) {
+    reasons.push({
+      factor: 'route',
+      label: `Driving travel times were enriched via OSRM routing for ${input.osrmLegCount} leg(s).`,
+      supported: true,
+      evidenceType: 'calculated_geographic_information',
+    });
+  }
+
+  if (input.shiftedForOpeningHours.length > 0) {
+    reasons.push({
+      factor: 'database',
+      label: `Adjusted timings to respect verified opening hours for: ${input.shiftedForOpeningHours.join(', ')}.`,
+      supported: true,
+      evidenceType: 'database_information',
+    });
+  }
+
+  if (input.breaksAdded > 0) {
+    reasons.push({
+      factor: 'schedule',
+      label: `Scheduled ${input.breaksAdded} rest break buffer(s) for your ${input.paceLabel} travel pace.`,
+      supported: true,
+      evidenceType: 'estimated_information',
+    });
+  }
+
+  if (input.preservedUserLockedCount > 0) {
+    reasons.push({
+      factor: 'user_preference',
+      label: `Preserved ${input.preservedUserLockedCount} manually pinned, executed, or replanned activity(s).`,
+      supported: true,
+      evidenceType: 'user_provided_information',
+    });
+  }
+
+  if (reasons.length === 0) {
+    reasons.push({
+      factor: 'unavailable',
+      label: 'Geographic coordinates and verified opening hours were unavailable; existing order was preserved.',
+      supported: false,
+      evidenceType: 'unavailable_information',
+    });
+  }
+
+  return {
+    summary: input.reorderedByDistance
+      ? `Itinerary order was optimized using available geographic data while respecting your ${input.paceLabel} pace.`
+      : `Existing activity order was preserved and checked against your ${input.paceLabel} pace guidelines.`,
+    reasons,
+  };
+}
+
+/**
+ * Stage 6: Strictly grounded explanation for trip budget calculations & affordable alternatives.
+ * Uses ONLY actual calculated values from BudgetBreakdownResult (never fabricates savings).
+ */
+export function buildBudgetExplanation(
+  breakdown: BudgetBreakdownResult
+): ActivityExplanation {
+  const reasons: ExplanationReason[] = [];
+
+  if (breakdown.plannedBudget !== null && breakdown.remainingBudget !== null) {
+    if (breakdown.healthStatus === 'over_budget') {
+      reasons.push({
+        factor: 'budget',
+        label: `Estimated total exceeds your planned budget by ${Math.abs(breakdown.remainingBudget).toFixed(0)} ${breakdown.currency} (${breakdown.utilizationPercent}% utilized).`,
+        supported: true,
+        evidenceType: 'estimated_information',
+      });
+    } else if (breakdown.healthStatus === 'near_limit') {
+      reasons.push({
+        factor: 'budget',
+        label: `Estimated total is at ${breakdown.utilizationPercent}% of your planned budget.`,
+        supported: true,
+        evidenceType: 'estimated_information',
+      });
+    } else {
+      reasons.push({
+        factor: 'budget',
+        label: `Estimated total is within your planned budget (${breakdown.utilizationPercent}% utilized).`,
+        supported: true,
+        evidenceType: 'estimated_information',
+      });
+    }
+  } else {
+    reasons.push({
+      factor: 'unavailable',
+      label: 'No planned trip budget was provided, so utilization status could not be calculated.',
+      supported: false,
+      evidenceType: 'unavailable_information',
+    });
+  }
+
+  if (breakdown.topContributors.length > 0) {
+    const top = breakdown.topContributors[0];
+    reasons.push({
+      factor: top.status === 'provider_test_api' ? 'provider_data' : 'estimate',
+      label: `${top.label} is the largest contributor (${(top.amount || 0).toFixed(0)} ${breakdown.currency}, ${top.sourceLabel}).`,
+      supported: true,
+      evidenceType:
+        top.status === 'provider_test_api' ? 'verified_provider_data' : 'estimated_information',
+    });
+  }
+
+  const missingCategories = breakdown.categories.filter((c) => c.status === 'not_included');
+  if (missingCategories.length > 0) {
+    reasons.push({
+      factor: 'unavailable',
+      label: `Excluded because no verified price is available: ${missingCategories.map((c) => c.label).join(', ')}.`,
+      supported: false,
+      evidenceType: 'unavailable_information',
+    });
+  }
+
+  if (breakdown.hasUnconvertibleItems) {
+    reasons.push({
+      factor: 'unavailable',
+      label: `Excluded unconvertible provider amounts: ${breakdown.excludedCategories.map((c) => c.label).join(', ')}.`,
+      supported: false,
+      evidenceType: 'unavailable_information',
+    });
+  }
+
+  for (const alt of breakdown.affordableAlternatives.slice(0, 2)) {
+    reasons.push({
+      factor: 'budget',
+      label: `${alt.title}: ${alt.reason}`,
+      supported: true,
+      evidenceType: 'estimated_information',
+    });
+  }
+
+  const summary =
+    breakdown.healthStatus === 'over_budget'
+      ? `Your estimated total exceeds your planned budget${breakdown.topContributors[0] ? `, led by ${breakdown.topContributors[0].label.toLowerCase()}` : ''}.`
+      : breakdown.healthStatus === 'near_limit'
+      ? 'Your estimated trip cost is close to your planned budget limit.'
+      : breakdown.healthStatus === 'within_budget'
+      ? 'Your estimated trip cost is currently within your planned budget.'
+      : 'Budget breakdown reflects only currently available provider test prices and user-entered estimates.';
+
+  return { summary, reasons };
+}
+
+/**
+ * Stage 7: Strictly grounded explanation for an inferred preference learned from repeated signals.
+ * Never invents observations or reports arbitrary AI confidence percentages.
+ */
+export function buildLearnedPreferenceExplanation(
+  item: InferredCategoryPreference
+): ActivityExplanation {
+  const reasons: ExplanationReason[] = [
+    {
+      factor: 'learned_behavior',
+      label: item.evidenceSummary,
+      supported: item.isStable,
+      evidenceType: item.isStable ? 'user_provided_information' : 'unavailable_information',
+    },
+  ];
+
+  if (item.lastObservedAt) {
+    reasons.push({
+      factor: 'database',
+      label: `Most recent observation recorded on ${new Date(item.lastObservedAt).toLocaleDateString()}.`,
+      supported: true,
+      evidenceType: 'database_information',
+    });
+  }
+
+  return {
+    summary: item.isStable
+      ? `Inferred ${item.inferredPreference} preference for ${item.category} based on repeated observations.`
+      : `${item.category} does not yet have enough consistent observations to be treated as a stable preference.`,
+    reasons,
+  };
+}
+
+/**
+ * Grounded explanation for why GoTrip AI recommended a specific Hotelbeds hotel.
+ * Uses strictly verified/calculated/user/unavailable evidence types — never fabricates facts.
+ */
+export function buildHotelRecommendationExplanation(
+  ranked: RankedHotelRecommendation,
+  isVerified: boolean
+): ActivityExplanation {
+  const reasons: ExplanationReason[] = ranked.reasons.map((r) => ({
+    factor:
+      r.factor === 'budget'
+        ? 'budget'
+        : r.factor === 'location'
+        ? 'route'
+        : r.factor === 'preferences'
+        ? 'user_preference'
+        : r.factor === 'amenities'
+        ? 'theme'
+        : 'database',
+    label: r.text,
+    supported: true,
+    evidenceType: r.evidenceType,
+  }));
+
+  reasons.push({
+    factor: 'database',
+    label: isVerified
+      ? 'Selected rate has been verified live via Hotelbeds CheckRate (not a confirmed booking).'
+      : 'Selected rate has not yet been verified via CheckRate.',
+    supported: isVerified,
+    evidenceType: isVerified ? 'verified_provider_data' : 'unavailable_information',
+  });
+
+  for (const warning of ranked.missingDataWarnings.slice(0, 2)) {
+    reasons.push({
+      factor: 'database',
+      label: warning,
+      supported: false,
+      evidenceType: 'unavailable_information',
+    });
+  }
+
+  return {
+    summary: `${ranked.hotel.name} scored ${ranked.score}/100 across available preference, budget, quality, and room-suitability factors.`,
+    reasons,
+  };
 }

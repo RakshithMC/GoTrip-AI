@@ -10,7 +10,17 @@
 
 import React from 'react';
 import { X, CheckCircle2, Info, Sparkles, Utensils, Compass, Plane } from 'lucide-react';
-import { ActivityExplanation } from '../types';
+import { ActivityExplanation, ExplanationEvidenceType } from '../types';
+import { EVIDENCE_TYPE_LABELS, classifyReasonEvidence } from '../services/explanationService';
+
+const EVIDENCE_BADGE_STYLES: Record<ExplanationEvidenceType, string> = {
+  verified_provider_data: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800',
+  database_information: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+  calculated_geographic_information: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-300 dark:border-indigo-800',
+  user_provided_information: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800',
+  estimated_information: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800',
+  unavailable_information: 'bg-gray-100 text-gray-600 border-gray-200 dark:bg-slate-800 dark:text-gray-400 dark:border-slate-700',
+};
 
 interface ExplanationModalProps {
   isOpen: boolean;
@@ -46,7 +56,7 @@ export const ExplanationModal: React.FC<ExplanationModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[250] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in p-0 sm:p-4">
-      <div className="bg-white dark:bg-slate-900 w-full sm:max-w-md rounded-t-[2rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-slate-100 dark:border-slate-800 animate-slide-up">
+      <div className="bg-white dark:bg-slate-900 w-full sm:max-w-md md:max-w-lg rounded-t-[2rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-slate-100 dark:border-slate-800 animate-slide-up">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -95,20 +105,40 @@ export const ExplanationModal: React.FC<ExplanationModalProps> = ({
                 Key Factors Grounded in Data
               </p>
               <div className="space-y-2">
-                {explanation!.reasons.map((reason, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-start gap-2.5 p-2.5 bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/30 rounded-xl"
-                  >
-                    <CheckCircle2
-                      size={16}
-                      className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
-                    />
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200 leading-snug">
-                      {reason.label}
-                    </span>
-                  </div>
-                ))}
+                {explanation!.reasons.map((reason, idx) => {
+                  const evidenceType = reason.evidenceType || classifyReasonEvidence(reason.factor);
+                  const evidenceLabel = EVIDENCE_TYPE_LABELS[evidenceType];
+                  const isUnavailable = !reason.supported || evidenceType === 'unavailable_information';
+                  return (
+                    <div
+                      key={idx}
+                      className={`flex items-start gap-2.5 p-2.5 border rounded-xl ${
+                        isUnavailable
+                          ? 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                          : 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-100 dark:border-emerald-900/30'
+                      }`}
+                    >
+                      {isUnavailable ? (
+                        <Info size={16} className="text-slate-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <CheckCircle2
+                          size={16}
+                          className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="text-xs font-bold text-slate-800 dark:text-slate-200 leading-snug">
+                          {reason.label}
+                        </p>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${EVIDENCE_BADGE_STYLES[evidenceType]}`}
+                        >
+                          {evidenceLabel}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : (

@@ -25,7 +25,7 @@ import {
   LearnedUserBehavior,
 } from '../types';
 import { updateItineraryInDatabase } from './tripService';
-import { recordPreferenceFeedback } from './preferenceService';
+import { recordPreferenceSignal } from './preferenceLearningService';
 
 // ─── Time Parsing & Comparison Utilities ─────────────────────────────────────
 
@@ -409,16 +409,74 @@ export async function recordActivityExecution(params: {
       }
     }
 
-    // 2. Feature 1 Integration: If user gave 5-star or 1-star rating, record signal
+    // 2. Stage 7 Safe Learning Integration: Record raw observation signals
+    // (Never immediately mutates explicit user_preferences; >= 3 consistent signals required.)
     const cat = inferCategory(currentActivity);
+    if (execution.status === 'completed' || execution.status === 'started_late' || execution.status === 'finished_early') {
+      recordPreferenceSignal({
+        userId,
+        category: cat,
+        signalType: execution.status,
+        source: 'execution_feedback',
+        tripId: trip.id || null,
+        activityName: currentActivity.name,
+      }).catch(() => {});
+    } else if (execution.status === 'skipped') {
+      // Skipped is recorded neutrally — NEVER automatically treated as a dislike
+      recordPreferenceSignal({
+        userId,
+        category: cat,
+        signalType: 'skipped',
+        source: 'execution_feedback',
+        tripId: trip.id || null,
+        activityName: currentActivity.name,
+      }).catch(() => {});
+    }
+
+    if (typeof execution.durationDifferenceMinutes === 'number') {
+      if (execution.durationDifferenceMinutes >= 15) {
+        recordPreferenceSignal({
+          userId,
+          category: cat,
+          signalType: 'duration_longer',
+          source: 'execution_feedback',
+          tripId: trip.id || null,
+          activityName: currentActivity.name,
+          metadata: { deltaMinutes: execution.durationDifferenceMinutes },
+        }).catch(() => {});
+      } else if (execution.durationDifferenceMinutes <= -15) {
+        recordPreferenceSignal({
+          userId,
+          category: cat,
+          signalType: 'duration_shorter',
+          source: 'execution_feedback',
+          tripId: trip.id || null,
+          activityName: currentActivity.name,
+          metadata: { deltaMinutes: execution.durationDifferenceMinutes },
+        }).catch(() => {});
+      }
+    }
+
     if (execution.userRating && execution.userRating >= 4) {
-      recordPreferenceFeedback(userId, cat, 'like').catch(err => {
-        console.warn('[executionService] Could not update preference like feedback:', err);
-      });
+      recordPreferenceSignal({
+        userId,
+        category: cat,
+        signalType: 'like',
+        source: 'execution_feedback',
+        tripId: trip.id || null,
+        activityName: currentActivity.name,
+        metadata: { rating: execution.userRating },
+      }).catch(() => {});
     } else if (execution.userRating && execution.userRating <= 2) {
-      recordPreferenceFeedback(userId, cat, 'dislike').catch(err => {
-        console.warn('[executionService] Could not update preference dislike feedback:', err);
-      });
+      recordPreferenceSignal({
+        userId,
+        category: cat,
+        signalType: 'dislike',
+        source: 'execution_feedback',
+        tripId: trip.id || null,
+        activityName: currentActivity.name,
+        metadata: { rating: execution.userRating },
+      }).catch(() => {});
     }
 
     return { success: true, updatedTrip };

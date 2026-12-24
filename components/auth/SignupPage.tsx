@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { User, Mail, Lock, Eye, EyeOff, ArrowRight, AlertCircle, CheckCircle2, RotateCw } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
+import { ensureUserProfile } from '../../services/profileService';
 
 interface SignupPageProps {
   onSwitchToLogin: () => void;
@@ -111,9 +112,10 @@ export const SignupPage: React.FC<SignupPageProps> = ({ onSwitchToLogin, onSucce
 
     setLoading(true);
     try {
+      const normalizedEmail = email.trim().toLowerCase();
       const redirectUrl = `${window.location.origin}/app`;
       const { data, error } = await supabase.auth.signUp({
-        email: email.trim(),
+        email: normalizedEmail,
         password,
         options: {
           emailRedirectTo: redirectUrl,
@@ -141,9 +143,19 @@ export const SignupPage: React.FC<SignupPageProps> = ({ onSwitchToLogin, onSucce
           setCooldownSeconds(60);
         }
       } else if (data.session) {
+        await ensureUserProfile(
+          data.session.user.id,
+          data.session.user.email || normalizedEmail,
+          fullName.trim()
+        );
         onSuccess();
+      } else if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        // Supabase returns an obfuscated user with empty identities (and sends NO email)
+        // when email confirmation is enabled and the email is already registered.
+        setErrorMessage('An account with this email already exists. Please log in instead.');
+        setShowLoginFallback(true);
       } else if (data.user) {
-        setInfoMessage('Account created successfully. Please check your email to verify your account.');
+        setInfoMessage('Account created. A verification link has been requested for your email — please check your inbox and Spam/Junk folder. If it does not arrive within a few minutes, check your Supabase email/SMTP settings or rate limits.');
         setShowResend(true);
         setShowLoginFallback(true);
         setCooldownSeconds(60);
@@ -179,7 +191,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({ onSwitchToLogin, onSucce
       const redirectUrl = `${window.location.origin}/app`;
       const { error } = await supabase.auth.resend({
         type: 'signup',
-        email: email.trim(),
+        email: email.trim().toLowerCase(),
         options: {
           emailRedirectTo: redirectUrl,
         },
@@ -200,7 +212,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({ onSwitchToLogin, onSucce
           setShowLoginFallback(true);
         }
       } else {
-        setInfoMessage('Verification email resent! Please check your inbox.');
+        setInfoMessage('Verification email resent. Please check your inbox and Spam/Junk folder.');
       }
       setCooldownSeconds(60);
     } catch (err: any) {

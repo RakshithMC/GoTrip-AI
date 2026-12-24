@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 /* Added missing icon imports Waves and Activity */
 import { MapPin, Search, Star, Sparkles, Wand2, Compass, Calendar, Utensils, ChevronLeft, Mic, ExternalLink, Map as MapIcon, Plane, Edit3, Globe, Mail, Phone, User, Ticket, Coffee, Info, Wifi, Bed, CheckCircle, Check, Share2, Bell, Shield, HelpCircle, LogOut, ChevronRight, X, Sun, Moon, Users, Briefcase, ArrowRight, Trash2, Settings, Hotel, Share, Clock, Image as ImageIcon, MessageCircle, DollarSign, Waves, Activity, CheckCheck, Heart, ThumbsUp, ThumbsDown } from 'lucide-react';
 import { MOCK_DB, formatCurrency, getTranslation, CURRENCIES, getCountryCurrency } from '../services/data';
-import { generateAttractionSummary } from '../services/geminiService';
-import { Attraction, UserProfile, Notification, DreamTripResult, UserPreferences } from '../types';
+import { AIService } from '../services/ai/aiService';
+import { Attraction, UserProfile, Notification, DreamTripResult, UserPreferences, HotelDestination } from '../types';
+import { HotelDestinationSearch } from './HotelDestinationSearch';
 import { SettingsModal } from './Modals';
 import { TripExecutionSummaryModal } from './TripExecutionSummaryModal';
 import { supabase } from '../services/supabaseClient';
@@ -213,8 +214,35 @@ export const HomeView: React.FC<HomeViewProps> = ({ navigate, handleSearch, user
   );
 };
 
-export const SearchView: React.FC<ViewProps & { query: string; setQuery: (q: string) => void; handleSearch: (q: string) => void }> = ({ navigate, goBack, query, setQuery, userProfile, handleSearch }) => {
+export const SearchView: React.FC<ViewProps & {
+  query: string;
+  setQuery: (q: string) => void;
+  handleSearch: (q: string) => void;
+  selectedHotelDestination?: HotelDestination | null;
+  onSelectHotelDestination?: (dest: HotelDestination | null) => void;
+  onPlanHotelDestination?: (dest: HotelDestination) => void;
+}> = ({
+  navigate,
+  goBack,
+  query,
+  setQuery,
+  userProfile,
+  handleSearch,
+  selectedHotelDestination = null,
+  onSelectHotelDestination,
+  onPlanHotelDestination,
+}) => {
   const t = (key: string) => getTranslation(userProfile.language, key);
+  const [localHotelDest, setLocalHotelDest] = useState<HotelDestination | null>(selectedHotelDestination);
+  const activeHotelDest = onSelectHotelDestination ? selectedHotelDestination : localHotelDest;
+
+  const handleHotelDestSelect = (dest: HotelDestination | null) => {
+    setLocalHotelDest(dest);
+    if (onSelectHotelDestination) {
+      onSelectHotelDestination(dest);
+    }
+  };
+
   const matchingCities = MOCK_DB.cities.filter(c => c.name.toLowerCase().includes(query.toLowerCase()) || c.country.toLowerCase().includes(query.toLowerCase()));
   const matchingAttractions = MOCK_DB.attractions.filter(a => a.name.toLowerCase().includes(query.toLowerCase()) || a.category.toLowerCase().includes(query.toLowerCase()));
 
@@ -225,6 +253,42 @@ export const SearchView: React.FC<ViewProps & { query: string; setQuery: (q: str
           <button onClick={() => goBack ? goBack() : navigate('home')} className="p-2 hover:bg-white dark:hover:bg-slate-800 rounded-full text-gray-500 transition-colors"><ChevronLeft size={24} /></button>
           <div className="flex-1 relative"><Search className="absolute left-4 top-3.5 text-gray-400" size={20} /><input type="text" value={query} onChange={(e) => setQuery(e.target.value)} className="w-full pl-12 pr-4 py-3.5 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-2xl outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white font-medium shadow-sm" placeholder={t('search_placeholder')} /></div>
         </div>
+
+        {/* Phase 2.1: Hotelbeds Synchronized Destination Search */}
+        <section className="mb-10 bg-white dark:bg-slate-800 p-5 md:p-6 rounded-[2rem] border border-gray-100 dark:border-slate-700 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 bg-indigo-50 dark:bg-indigo-900/30 rounded-xl text-indigo-600 dark:text-indigo-400">
+                <Hotel size={20} />
+              </div>
+              <div>
+                <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+                  Explore Hotel Destinations
+                </h2>
+                <p className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  Search official synchronized destinations across India (IN), UAE (AE), and more.
+                </p>
+              </div>
+            </div>
+            {activeHotelDest && onPlanHotelDestination && (
+              <button
+                type="button"
+                onClick={() => onPlanHotelDestination(activeHotelDest)}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 transition-colors shadow-sm"
+              >
+                <Sparkles size={13} />
+                <span>Plan Trip to {activeHotelDest.name}</span>
+              </button>
+            )}
+          </div>
+
+          <HotelDestinationSearch
+            defaultCountryCode="IN"
+            selectedDestination={activeHotelDest}
+            onSelect={handleHotelDestSelect}
+          />
+        </section>
+
         {matchingAttractions.length > 0 && (
           <div className="mb-10">
             <h2 className="text-2xl font-black text-slate-900 dark:text-white mb-6">{t('Places to visit')}</h2>
@@ -273,9 +337,15 @@ export const AttractionDetailView: React.FC<ViewProps & { id: string; addToItine
     const handleGenerate = async () => {
         if (loading) return;
         setLoading(true);
-        const text = await generateAttractionSummary(attr.name, city?.name || '', userProfile.language);
-        setSummary(text);
-        setLoading(false);
+        try {
+          const text = await AIService.generateAttractionSummary(attr.name, city?.name || '', userProfile.language);
+          setSummary(text);
+        } catch (err: any) {
+          console.warn("[AttractionSummary] Fallback to description:", err);
+          setSummary(attr.description || 'A remarkable landmark celebrated for its unique history, culture, and architecture.');
+        } finally {
+          setLoading(false);
+        }
     };
 
     const handleShare = () => {
@@ -518,7 +588,7 @@ export const ProfileView: React.FC<ViewProps & {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900 pb-24 font-sans text-slate-900 dark:text-white">
       {/* Profile Header / Hero Section */}
-      <div className="max-w-2xl mx-auto pt-10 px-4">
+      <div className="max-w-5xl mx-auto pt-10 px-4 sm:px-6 lg:px-8">
         <div className="flex items-center gap-6">
           <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm shrink-0 bg-blue-600 flex items-center justify-center text-white text-3xl font-black">
             {userProfile.photoURL ? (
@@ -545,8 +615,9 @@ export const ProfileView: React.FC<ViewProps & {
         </div>
       </div>
 
-      {/* Main Content Column */}
-      <div className="max-w-2xl mx-auto px-4 mt-8 space-y-6">
+      {/* Main Content Columns */}
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-5 space-y-6">
         {/* PERSONAL INFO Card */}
         <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700/60 shadow-sm p-6">
           <h3 className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-4">
@@ -571,7 +642,9 @@ export const ProfileView: React.FC<ViewProps & {
             ))}
           </div>
         </div>
+        </div>
 
+        <div className="lg:col-span-7 space-y-6">
         {/* TRAVEL PREFERENCES (AI Learned) Card */}
         <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700/60 shadow-sm p-6">
           <div className="flex justify-between items-center mb-4">
@@ -729,6 +802,7 @@ export const ProfileView: React.FC<ViewProps & {
           <LogOut size={18} />
           {t('logout')}
         </button>
+        </div>
       </div>
 
       <SettingsModal
@@ -750,7 +824,7 @@ export const AccommodationDetailView: React.FC<ViewProps & { id: string }> = ({ 
   return (
     <div className="min-h-screen bg-white dark:bg-slate-950 pb-32 font-sans relative">
       <div className="relative h-[40vh] w-full overflow-hidden"><ImageWithFallback src={hotel.image} className="w-full h-full object-cover" alt={hotel.name} /><div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" /><button onClick={() => goBack ? goBack() : navigate('home')} className="absolute top-4 left-4 bg-white/10 backdrop-blur-xl p-2 rounded-full text-white hover:bg-white/30 transition-all z-20 border border-white/20"><ChevronLeft size={20} strokeWidth={3} /></button><div className="absolute bottom-6 left-6 right-6 text-white z-10"><h1 className="text-3xl md:text-5xl font-black mb-1.5 tracking-tighter drop-shadow-xl">{hotel.name}</h1><div className="flex items-center gap-3 text-xs md:text-sm font-bold drop-shadow-lg opacity-90"><span className="flex items-center gap-1.5"><MapPin size={14} className="text-blue-400" /> {city?.name}, {city?.country}</span></div></div></div>
-      <div className="max-w-md mx-auto px-5 -mt-4 relative z-20"><div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-[0_20px_50px_rgba(0,0,0,0.1)] p-6 space-y-8"><div className="flex justify-between items-center pb-5 border-b border-slate-50 dark:border-slate-800/50"><div className="flex items-center gap-2"><Star className="text-[#EAB308] fill-[#EAB308]" size={20} /><span className="text-lg font-black text-[#EAB308]">{hotel.rating} Rating</span></div><div className="text-right"><p className="text-2xl font-black text-[#10B981] leading-none">{formatCurrency(hotel.priceValue, userProfile.currency)}</p><p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mt-1">per night</p></div></div><section className="space-y-4"><h2 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-widest pl-0.5">Amenities</h2><div className="space-y-4">{hotel.amenities.map((amenity, idx) => { const Icon = AMENITY_ICONS[amenity] || Bed; return (<div key={idx} className="flex items-center gap-4"><div className="w-10 h-10 bg-slate-50 dark:bg-slate-800 rounded-full flex items-center justify-center text-slate-500 shadow-sm border border-slate-100 dark:border-slate-700"><Icon size={18} /></div><span className="text-sm font-bold text-slate-700 dark:text-slate-200">{amenity}</span></div>); })}</div></section><div className="space-y-3 pt-2">
+      <div className="max-w-md md:max-w-3xl lg:max-w-5xl mx-auto px-5 md:px-8 -mt-6 relative z-20"><div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-[0_20px_50px_rgba(0,0,0,0.1)] p-6 md:p-8 space-y-8"><div className="flex justify-between items-center pb-5 border-b border-slate-50 dark:border-slate-800/50"><div className="flex items-center gap-2"><Star className="text-[#EAB308] fill-[#EAB308]" size={20} /><span className="text-lg font-black text-[#EAB308]">{hotel.rating} Rating</span></div><div className="text-right"><p className="text-2xl font-black text-[#10B981] leading-none">{formatCurrency(hotel.priceValue, userProfile.currency)}</p><p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mt-1">per night</p></div></div><section className="space-y-4"><h2 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-widest pl-0.5">Amenities</h2><div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">{hotel.amenities.map((amenity, idx) => { const Icon = AMENITY_ICONS[amenity] || Bed; return (<div key={idx} className="flex items-center gap-4"><div className="w-10 h-10 bg-slate-50 dark:bg-slate-800 rounded-full flex items-center justify-center text-slate-500 shadow-sm border border-slate-100 dark:border-slate-700"><Icon size={18} /></div><span className="text-sm font-bold text-slate-700 dark:text-slate-200">{amenity}</span></div>); })}</div></section><div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
 
       {/* Book Now - Pill Shaped Style (Solid Blue) */}
       <button onClick={() => window.open(hotel.website, '_blank')} className="w-full h-[55px] bg-[#2563EB] hover:bg-blue-700 text-white rounded-full font-black text-lg shadow-xl shadow-blue-500/25 transition-all flex items-center justify-center gap-3 active:scale-[0.98]"><Hotel size={22} /> Book Now</button>
@@ -770,7 +844,7 @@ export const RestaurantDetailView: React.FC<ViewProps & { id: string }> = ({ nav
   return (
     <div className="min-h-screen bg-white dark:bg-slate-950 pb-32 font-sans relative">
       <div className="relative h-[30vh] md:h-[35vh] w-full overflow-hidden"><ImageWithFallback src={rest.image} className="w-full h-full object-cover" alt={rest.name} /><div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" /><button onClick={() => goBack ? goBack() : navigate('home')} className="absolute top-4 left-4 bg-white/10 backdrop-blur-xl p-2 rounded-full text-white hover:bg-white/30 transition-all z-20 border border-white/20"><ChevronLeft size={20} strokeWidth={3} /></button><div className="absolute bottom-6 left-6 right-6 text-white z-10"><h1 className="text-3xl md:text-5xl font-black mb-1.5 tracking-tighter drop-shadow-xl">{rest.name}</h1><div className="flex items-center gap-3 text-xs md:text-sm font-bold drop-shadow-lg opacity-90"><span className="flex items-center gap-1.5"><Utensils size={14} className="text-blue-400" /> {rest.cuisine}</span><span className="w-1 h-1 rounded-full bg-white/40" /><span className="flex items-center gap-1.5">{city?.name}</span></div></div></div>
-      <div className="max-w-md mx-auto px-5 -mt-4 relative z-20"><div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-[0_20px_50px_rgba(0,0,0,0.1)] p-6 space-y-6"><div className="flex justify-between items-center pb-5 border-b border-slate-50 dark:border-slate-800/50"><div className="flex items-center gap-2"><Star className="text-[#EAB308] fill-[#EAB308]" size={20} /><span className="text-lg font-black text-[#EAB308]">{rest.rating} Rating</span></div><div className="text-right"><p className="text-2xl font-black text-[#10B981] leading-none">{formatCurrency(rest.priceValue, userProfile.currency)}</p><p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mt-1">per person</p></div></div><section className="space-y-4"><h2 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-widest pl-0.5">Features</h2><div className="grid grid-cols-2 gap-x-4 gap-y-4">{[{ id: 'res', label: 'Reservations' }, { id: 'seat', label: 'Seating' }, { id: 'svc', label: 'Table Service' }, { id: 'take', label: 'Takeout' }].map(f => (<div key={f.id} className="flex items-center gap-3"><div className="w-8 h-8 bg-slate-50 dark:bg-slate-800 rounded-full flex items-center justify-center text-slate-400 shadow-sm border border-slate-100 dark:border-slate-700"><Check size={14} strokeWidth={4} /></div><span className="text-xs font-bold text-slate-700 dark:text-slate-300">{f.label}</span></div>))}</div></section><div className="space-y-3 pt-2">
+      <div className="max-w-md md:max-w-3xl lg:max-w-5xl mx-auto px-5 md:px-8 -mt-6 relative z-20"><div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-[0_20px_50px_rgba(0,0,0,0.1)] p-6 md:p-8 space-y-6"><div className="flex justify-between items-center pb-5 border-b border-slate-50 dark:border-slate-800/50"><div className="flex items-center gap-2"><Star className="text-[#EAB308] fill-[#EAB308]" size={20} /><span className="text-lg font-black text-[#EAB308]">{rest.rating} Rating</span></div><div className="text-right"><p className="text-2xl font-black text-[#10B981] leading-none">{formatCurrency(rest.priceValue, userProfile.currency)}</p><p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mt-1">per person</p></div></div><section className="space-y-4"><h2 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-widest pl-0.5">Features</h2><div className="grid grid-cols-2 lg:grid-cols-4 gap-4">{[{ id: 'res', label: 'Reservations' }, { id: 'seat', label: 'Seating' }, { id: 'svc', label: 'Table Service' }, { id: 'take', label: 'Takeout' }].map(f => (<div key={f.id} className="flex items-center gap-3"><div className="w-8 h-8 bg-slate-50 dark:bg-slate-800 rounded-full flex items-center justify-center text-slate-400 shadow-sm border border-slate-100 dark:border-slate-700"><Check size={14} strokeWidth={4} /></div><span className="text-xs font-bold text-slate-700 dark:text-slate-300">{f.label}</span></div>))}</div></section><div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
       {/* Reserve - Pill Shaped Style (Solid Blue) */}
       <button onClick={() => window.open(rest.website, '_blank')} className="w-full h-[55px] bg-[#2563EB] hover:bg-blue-700 text-white rounded-full font-bold text-lg shadow-xl shadow-blue-500/25 transition-all flex items-center justify-center gap-3 active:scale-[0.98]"><Utensils size={22} strokeWidth={2.5} /> Reserve Table</button>
       {/* View Map - Pill Shaped Style (Solid White/Secondary) */}
@@ -786,9 +860,16 @@ export const MyPlansView: React.FC<ViewProps & { plans: DreamTripResult[]; onVie
   
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900 pb-24 font-sans">
-      <div className="max-w-4xl mx-auto px-6 py-12">
-        <h1 className="text-3xl font-black text-slate-900 dark:text-white mb-2">{t('my_plans_title')}</h1>
-        <p className="text-gray-500 dark:text-gray-400 mb-8 font-medium">{t(' ')}</p>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-8 md:py-12">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tight">{t('my_plans_title')}</h1>
+            <p className="text-gray-500 dark:text-gray-400 mt-1 text-sm font-medium">Review your saved itineraries, estimated costs, and execution tracking.</p>
+          </div>
+          <button onClick={onOpenPlanner} className="self-start sm:self-auto bg-blue-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold hover:bg-blue-700 transition-colors shadow-md shadow-blue-500/20 flex items-center gap-2 shrink-0">
+            <Sparkles size={16} /> New Trip Plan
+          </button>
+        </div>
         
         {plans.length === 0 ? (
           <div className="text-center py-20 bg-white dark:bg-slate-800 rounded-[2.5rem] border border-gray-100 dark:border-slate-700 shadow-sm">
@@ -802,7 +883,7 @@ export const MyPlansView: React.FC<ViewProps & { plans: DreamTripResult[]; onVie
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {plans.map((plan) => (
               <div key={plan.id} onClick={() => onViewPlan(plan)} className="bg-white dark:bg-slate-800 p-6 rounded-[2rem] border border-gray-100 dark:border-slate-700 shadow-sm hover:shadow-xl transition-all cursor-pointer group">
                 <div className="flex flex-col md:flex-row gap-6">

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { MessageCircle, X, Send, Camera, Mic, Trash2, Upload, Aperture, Sparkles, BrainCircuit, ExternalLink, ChevronRight, Search, Globe, MapPin, Coffee, ArrowRight, CheckCheck, HelpCircle } from 'lucide-react';
-import { getTravelChatResponse, getTravelChatStream } from '../services/geminiService';
+import { AIService } from '../services/ai/aiService';
 import { ChatMessage, Source } from '../types';
 import { SettingsModal, CameraModal } from './Modals';
 import { getTranslation } from '../services/data';
@@ -138,12 +138,13 @@ export const AIChat: React.FC<AIChatProps> = ({
     setMessages(prev => [...prev, modelPlaceholder]);
     
     try {
-      const result = await getTravelChatStream(
+      const result = await AIService.getTravelChatResponse(
         [...messages, newUserMsg].slice(-10), 
         userMsgText || "Analyze", 
         userImage || undefined, 
         userLocation, 
-        language
+        language,
+        { signal: abortControllerRef.current?.signal }
       );
       
       setMessages(prev => {

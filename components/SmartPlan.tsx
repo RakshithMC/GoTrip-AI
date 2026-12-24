@@ -11,8 +11,15 @@ import {
 } from 'lucide-react';
 import { toJpeg } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import { DreamTripInput, DreamTripResult, TripTheme, UserProfile, GeneratedPlace, Attraction, RouteSegment, UserPreferences, ActivityExplanation } from '../types';
+import { DreamTripInput, DreamTripResult, TripTheme, UserProfile, GeneratedPlace, Attraction, RouteSegment, UserPreferences, ActivityExplanation, FlightOffer, PlannedLocation } from '../types';
 import { generateDreamTrip } from '../services/mockSmartPlan';
+import { mapOfferToFlightOptions } from '../services/flightService';
+import { buildDestinationContext } from '../services/destinationContext';
+import { FlightSummaryCard } from './FlightSummaryCard';
+import { HotelAvailabilityCard } from './HotelAvailabilityCard';
+import { BudgetBreakdownCard } from './BudgetBreakdownCard';
+import { SelectedHotelState } from '../services/hotelRecommendationService';
+import { getLearnedPreferenceProfile, LearnedPreferenceProfile } from '../services/preferenceLearningService';
 import { CityGuideSection } from './CityGuideModal';
 import { CountryGuideSection } from './CountryGuideModal';
 import { CURRENCIES, formatCurrency } from '../services/data';
@@ -21,7 +28,7 @@ import { ExplanationModal } from './ExplanationModal';
 import { RecordActualModal } from './RecordActualModal';
 import { TripExecutionSummaryModal } from './TripExecutionSummaryModal';
 import { buildActivityExplanation } from '../services/explanationService';
-import { recordActivityExecution } from '../services/executionService';
+import { aggregateUserBehavior, recordActivityExecution } from '../services/executionService';
 import { ItineraryActivity } from '../services/replanService';
 import { updateItineraryInDatabase } from '../services/tripService';
 
@@ -48,15 +55,41 @@ interface SmartPlanProps {
 }
 
 
+const buildPlannedLocationFromNominatim = (item: any, fallbackName: string): PlannedLocation => {
+  const addr = item?.address || {};
+  const cityName =
+    addr.city ||
+    addr.town ||
+    addr.village ||
+    addr.municipality ||
+    addr.county ||
+    addr.state_district ||
+    undefined;
+  const countryName = addr.country || undefined;
+  const countryCode = addr.country_code ? String(addr.country_code).toUpperCase() : undefined;
+  const firstSegment = typeof item?.display_name === 'string' ? item.display_name.split(',')[0].trim() : '';
+  const name = cityName || firstSegment || fallbackName;
+
+  return {
+    name,
+    lat: parseFloat(item.lat),
+    lng: parseFloat(item.lon),
+    cityName,
+    countryName,
+    countryCode,
+    placeId: item?.place_id ? String(item.place_id) : undefined,
+  };
+};
+
 const MapPicker: React.FC<{ 
   label: string; 
-  value: { name: string; lat: number; lng: number } | null;
-  onChange: (val: { name: string; lat: number; lng: number }) => void;
+  value: PlannedLocation | null;
+  onChange: (val: PlannedLocation) => void;
 }> = ({ label, value, onChange }) => {
   const [isMapOpen, setIsMapOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
-  const [tempLocation, setTempLocation] = useState<{ name: string; lat: number; lng: number } | null>(value);
+  const [tempLocation, setTempLocation] = useState<PlannedLocation | null>(value);
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const markerInstanceRef = useRef<any>(null);
@@ -80,10 +113,9 @@ const MapPicker: React.FC<{
         markerInstanceRef.current = L.marker([lat, lng]).addTo(map);
         setTempLocation({ name: 'Selected Location', lat, lng });
         try {
-           const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
+           const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=${lat}&lon=${lng}`);
            const data = await res.json();
-           const displayName = data.address?.city || data.address?.town || "Custom Location";
-           setTempLocation({ name: displayName, lat, lng });
+           setTempLocation(buildPlannedLocationFromNominatim({ ...data, lat, lon: lng }, 'Custom Location'));
         } catch (err) { console.error(err); }
       });
       mapInstanceRef.current = map;
@@ -99,16 +131,11 @@ const MapPicker: React.FC<{
     
     setIsSearching(true);
     try {
-        const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=1`);
+        const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&q=${encodeURIComponent(searchQuery)}&limit=1`);
         const data = await response.json();
         
         if (data && data.length > 0) {
-            const { lat, lon, display_name } = data[0];
-            const latitude = parseFloat(lat);
-            const longitude = parseFloat(lon);
-            const shortName = display_name.split(',')[0];
-
-            onChange({ name: shortName, lat: latitude, lng: longitude });
+            onChange(buildPlannedLocationFromNominatim(data[0], searchQuery.trim()));
             setIsMapOpen(false);
         } else {
             alert("Location not found. Try a different name.");
@@ -136,11 +163,10 @@ const MapPicker: React.FC<{
                   if (markerInstanceRef.current) markerInstanceRef.current.remove();
                   markerInstanceRef.current = L.marker([latitude, longitude]).addTo(mapInstanceRef.current);
                   
-                  fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`)
+                  fetch(`https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=${latitude}&lon=${longitude}`)
                    .then(res => res.json())
                    .then(data => {
-                       const name = data.address?.city || data.address?.town || "My Location";
-                       setTempLocation({ name, lat: latitude, lng: longitude });
+                       setTempLocation(buildPlannedLocationFromNominatim({ ...data, lat: latitude, lon: longitude }, 'My Location'));
                    });
               }
           });
@@ -576,6 +602,26 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
   } | null>(null);
 
   const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
+  const [selectedHotel, setSelectedHotel] = useState<SelectedHotelState | null>(null);
+  const [learnedPreferences, setLearnedPreferences] = useState<LearnedPreferenceProfile | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isOpen || !userId) {
+      setLearnedPreferences(null);
+      return;
+    }
+    getLearnedPreferenceProfile(userId, userPreferences)
+      .then((profile) => {
+        if (!cancelled) setLearnedPreferences(profile);
+      })
+      .catch(() => {
+        if (!cancelled) setLearnedPreferences(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, userId, userPreferences]);
 
   const handleSaveActualExecution = async (exec: import('../types').ActivityExecution) => {
     if (!actualTarget || !tripResult) return;
@@ -611,9 +657,24 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
     needsItinerary: true
   });
 
+  // Single authoritative Origin & Destination contexts derived from AI Planner inputs
+  const rawOriginName = tripInput.departureLocation?.name || tripResult?.route?.[0]?.from;
+  const originContext = React.useMemo(
+    () =>
+      buildDestinationContext(
+        tripInput.departureLocation,
+        rawOriginName && rawOriginName !== 'Unknown Departure' ? rawOriginName : undefined
+      ),
+    [tripInput.departureLocation, rawOriginName]
+  );
+
+  const destinationContext = React.useMemo(
+    () => buildDestinationContext(tripInput.destinationLocation, tripResult?.destination),
+    [tripInput.destinationLocation, tripResult?.destination]
+  );
+
   const tabs = ['Overview'];
   if (tripInput.needsItinerary || (tripResult?.itinerary && tripResult.itinerary.length > 0)) tabs.push('Itinerary');
-  tabs.push('Route');
   if (tripInput.needsAccommodation || tripResult?.hotel) tabs.push('Accommodation');
   if (tripInput.needsFlight || tripResult?.visa || (tripResult?.flights && (tripResult.flights.outbound?.length > 0 || tripResult.flights.return?.length > 0))) tabs.push('Visa');
 
@@ -621,6 +682,7 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
     if (isOpen) {
       if (initialPlan) {
         setTripResult(initialPlan);
+        setSelectedHotel(null);
         setStep('result');
         setActiveTab('Overview');
         setTripInput(prev => ({
@@ -633,6 +695,7 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
         // Reset state for a fresh generation session
         setStep('input');
         setTripResult(null);
+        setSelectedHotel(null);
         setActiveTab('Overview');
         setVisaFiles([]);
 
@@ -719,8 +782,11 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
     }
     setStep('loading');
     try {
-      const result = await generateDreamTrip(tripInput);
+      const result = await generateDreamTrip(tripInput, {
+        userPreferences,
+      });
       setTripResult(result);
+      setSelectedHotel(null);
       setStep('result');
     } catch (error) { 
         console.error(error);
@@ -1043,13 +1109,13 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
   const isBookingDisabled = isVisaRequired && !hasUploadedAllDocs;
 
   return (
-    <div className="fixed inset-0 z-[60] overflow-hidden bg-slate-900/95 backdrop-blur-md flex items-center justify-center p-0 md:p-6 font-sans">
-      <div className="bg-white dark:bg-slate-950 w-full max-w-lg h-full md:h-[90vh] md:rounded-[2rem] shadow-[0_20px_80px_rgba(0,0,0,0.4)] overflow-hidden flex flex-col animate-scale-up">
+    <div className="fixed inset-0 z-[60] overflow-hidden bg-slate-900/95 xl:bg-slate-50 dark:xl:bg-slate-950 backdrop-blur-md xl:backdrop-blur-none flex items-center justify-center p-0 md:p-6 xl:p-0 font-sans">
+      <div className="bg-white dark:bg-slate-950 w-full max-w-lg md:max-w-3xl lg:max-w-5xl xl:max-w-none xl:w-screen h-full md:h-[90vh] xl:h-[100dvh] md:rounded-[2rem] xl:rounded-none shadow-[0_20px_80px_rgba(0,0,0,0.4)] xl:shadow-none overflow-hidden flex flex-col animate-scale-up xl:animate-none">
         
-        {/* Header Section */}
-        <div className="bg-white dark:bg-slate-900 px-6 py-3 flex justify-between items-center border-b border-slate-100 dark:border-slate-800 shrink-0">
-            <div className="flex items-center gap-3">
-                <div className="bg-white p-1 rounded-xl shadow-lg w-10 h-10 flex items-center justify-center border border-slate-100">
+        {/* Header Section — Full-width SaaS workspace bar on desktop */}
+        <header className="bg-white dark:bg-slate-900 px-5 md:px-6 xl:px-10 h-[64px] xl:h-[72px] flex justify-between items-center border-b border-slate-200/80 dark:border-slate-800 shrink-0 sticky top-0 z-20 gap-4">
+            <div className="flex items-center gap-3 shrink-0">
+                <div className="bg-white p-1 rounded-xl shadow-sm w-10 h-10 flex items-center justify-center border border-slate-100 dark:border-slate-700">
                     <img 
                       src="https://cdn.phototourl.com/member/2026-09-26-05eff847-7d0c-46b8-b7a0-a986dc4170f0.png" 
                       alt="GoTrip AI Logo" 
@@ -1058,168 +1124,201 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
                     />
                 </div>
                 <div>
-                    <h2 className="text-lg font-black text-slate-900 dark:text-white leading-tight">GoTrip AI Planner</h2>
+                    <h2 className="text-lg font-black text-slate-900 dark:text-white leading-tight">
+                        {activeSection === 'city' ? 'AI City Guide' : activeSection === 'country' ? 'AI Country Guide' : 'GoTrip AI Planner'}
+                    </h2>
+                    <p className="hidden xl:block text-[11px] font-semibold text-slate-400 dark:text-slate-500 leading-none mt-0.5">
+                        GoTrip AI Workspace
+                    </p>
                 </div>
             </div>
-            <button onClick={onClose} className="p-1 text-[#94A3B8] hover:text-gray-600 dark:hover:text-slate-400 transition-colors">
-                <X size={28} />
-            </button>
-        </div>
 
-        {/* Tab Selection */}
-        <div className="flex px-4 bg-white dark:bg-slate-900 overflow-x-auto no-scrollbar shrink-0">
+            {/* Centered Desktop Workspace Switcher */}
+            <nav aria-label="AI Workspace navigation" className="hidden xl:flex items-center gap-1.5 bg-slate-100/80 dark:bg-slate-800/80 p-1 rounded-2xl border border-slate-200/60 dark:border-slate-700/60">
+                {navItems.map(item => (
+                    <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setActiveSection(item.id as any)}
+                        className={`flex items-center gap-2 px-4 py-2 rounded-xl transition-all font-bold text-xs whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
+                            activeSection === item.id 
+                            ? item.id === 'country'
+                                ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                                : 'bg-white dark:bg-slate-900 text-[#4F46E5] dark:text-indigo-400 shadow-xs'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                    >
+                        <item.icon size={15} strokeWidth={activeSection === item.id ? 2.5 : 2} />
+                        {item.label}
+                    </button>
+                ))}
+            </nav>
+
+            <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close workspace"
+                className="flex items-center gap-2 px-3 py-2 rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+            >
+                <span className="hidden xl:inline text-xs font-bold">Back</span>
+                <X size={22} />
+            </button>
+        </header>
+
+        {/* Tab Selection (Mobile & Tablet only — moved into header on desktop xl+) */}
+        <div className="flex xl:hidden px-4 md:px-6 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 overflow-x-auto no-scrollbar shrink-0 gap-1">
             {navItems.map(item => (
                 <button
                     key={item.id}
+                    type="button"
                     onClick={() => setActiveSection(item.id as any)}
-                    className={`flex items-center gap-2 px-5 py-3 transition-all font-black text-[11px] uppercase tracking-wider whitespace-nowrap border-b-4 ${
+                    className={`flex items-center gap-2 px-4 md:px-5 py-3.5 transition-all font-bold text-[11px] uppercase tracking-wider whitespace-nowrap border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
                         activeSection === item.id 
-                        ? `bg-slate-50 dark:bg-slate-800/50 ${item.id === 'country' ? 'border-emerald-600 text-emerald-600' : 'border-[#4F46E5] text-[#4F46E5]'} rounded-t-xl` 
-                        : 'border-transparent text-[#94A3B8] hover:bg-slate-50 dark:hover:bg-slate-800'
+                        ? `${item.id === 'country' ? 'border-emerald-600 text-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/20' : 'border-[#4F46E5] text-[#4F46E5] bg-indigo-50/40 dark:bg-indigo-950/20'}` 
+                        : 'border-transparent text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                     }`}
                 >
-                    <item.icon size={16} strokeWidth={activeSection === item.id ? 3 : 2} />
+                    <item.icon size={15} strokeWidth={activeSection === item.id ? 2.5 : 2} />
                     {item.label}
                 </button>
             ))}
         </div>
 
         {/* Dynamic Content Area */}
-        <div className="flex-1 overflow-y-auto relative bg-white dark:bg-slate-950 no-scrollbar overflow-x-hidden">
+        <div className="flex-1 min-h-0 overflow-y-auto relative bg-white xl:bg-slate-50/70 dark:bg-slate-950 no-scrollbar overflow-x-hidden">
             {activeSection === 'planner' && (
                 <div className="h-full">
                     {step === 'input' && (
-                        <div className="p-5 space-y-4 animate-fade-in max-w-md mx-auto">
-                            {/* Locations Group */}
-                            <div className="space-y-3">
+                        <div className="p-5 md:px-10 md:py-8 xl:px-12 xl:py-10 space-y-5 md:space-y-6 animate-fade-in max-w-md md:max-w-5xl xl:max-w-6xl mx-auto">
+                            <div className="hidden md:flex md:items-end md:justify-between gap-4 pb-1">
+                                <div>
+                                    <h3 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">Plan Your Next Trip</h3>
+                                    <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mt-0.5">Configure your route, dates, budget, and preferences to generate a tailored itinerary.</p>
+                                </div>
+                            </div>
+
+                            {/* Row 1: Departure City | Destination */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 md:gap-5">
                                 <MapPicker label="Departure City" value={tripInput.departureLocation} onChange={(loc) => setTripInput({...tripInput, departureLocation: loc})} />
                                 <MapPicker label="Destination" value={tripInput.destinationLocation} onChange={(loc) => setTripInput({...tripInput, destinationLocation: loc})} />
                             </div>
 
-                            {/* Dates Row */}
-                            <div className="space-y-1.5">
-                                <h3 className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest pl-1">Travel Dates</h3>
-                                <div className="bg-gray-50/50 dark:bg-slate-900 p-1 rounded-2xl border border-slate-200/60 dark:border-slate-800 flex items-center shadow-sm">
-                                    <div className="flex-1 px-3 py-1.5 flex flex-col">
-                                        <span className="text-[9px] font-black text-gray-400 uppercase leading-none mb-1 opacity-60">Start</span>
+                            {/* Row 2: Start Date | End Date | Travelers | Budget */}
+                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 md:gap-4 items-end">
+                                <div className="space-y-1.5">
+                                    <h3 className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest pl-1">Start Date</h3>
+                                    <div className="bg-gray-50/70 dark:bg-slate-900 px-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 flex items-center shadow-xs h-[52px] focus-within:ring-2 focus-within:ring-indigo-500/30 focus-within:border-indigo-400 transition-all">
                                         <input 
                                             type="date" 
-                                            className="bg-transparent text-sm font-bold text-slate-800 dark:text-slate-200 outline-none w-full cursor-pointer h-7" 
+                                            className="bg-transparent text-sm font-bold text-slate-800 dark:text-slate-200 outline-none w-full cursor-pointer" 
                                             value={tripInput.startDate} 
                                             onChange={(e) => setTripInput({...tripInput, startDate: e.target.value})} 
                                         />
                                     </div>
-                                    <div className="px-2 text-[#CBD5E1]"><ArrowRight size={14} /></div>
-                                    <div className="flex-1 px-3 py-1.5 flex flex-col">
-                                        <span className="text-[9px] font-black text-gray-400 uppercase leading-none mb-1 opacity-60">End</span>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <h3 className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest pl-1">End Date</h3>
+                                    <div className="bg-gray-50/70 dark:bg-slate-900 px-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 flex items-center shadow-xs h-[52px] focus-within:ring-2 focus-within:ring-indigo-500/30 focus-within:border-indigo-400 transition-all">
                                         <input 
                                             type="date" 
-                                            className="bg-transparent text-sm font-bold text-slate-800 dark:text-slate-200 outline-none w-full cursor-pointer h-7" 
+                                            className="bg-transparent text-sm font-bold text-slate-800 dark:text-slate-200 outline-none w-full cursor-pointer" 
                                             value={tripInput.endDate} 
                                             onChange={(e) => setTripInput({...tripInput, endDate: e.target.value})} 
                                         />
                                     </div>
                                 </div>
-                            </div>
 
-                            {/* Details Grid */}
-                            <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-1.5">
-                                    <h3 className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest pl-1">Travelers</h3>
+                                    <h3 className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest pl-1">Travelers</h3>
                                     <div className="relative">
-                                        <Users className="absolute left-4 top-1/2 -translate-y-1/2 text-[#CBD5E1]" size={16} />
+                                        <Users className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                                         <select 
-                                            className="w-full pl-11 pr-8 py-3 bg-gray-50/50 dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800 rounded-2xl outline-none text-sm font-bold text-slate-800 dark:text-slate-200 appearance-none shadow-sm h-[52px]" 
+                                            className="w-full pl-10 pr-8 bg-gray-50/70 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl outline-none text-sm font-bold text-slate-800 dark:text-slate-200 appearance-none shadow-xs h-[52px] focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400 transition-all" 
                                             value={tripInput.travelers} 
                                             onChange={(e) => setTripInput({...tripInput, travelers: parseInt(e.target.value)})}
                                         >
                                             {[1,2,3,4,5,6].map(n => <option key={n} value={n}>{n} Traveler{n > 1 ? 's' : ''}</option>)}
                                         </select>
-                                        <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 text-[#CBD5E1] pointer-events-none" size={14} />
+                                        <ChevronDown className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={14} />
                                     </div>
                                 </div>
+
                                 <div className="space-y-1.5">
-                                    <h3 className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest pl-1">Budget</h3>
+                                    <h3 className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest pl-1">Budget</h3>
                                     <div className="relative">
-                                        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#4F46E5] font-black text-sm">{currency.symbol}</div>
+                                        <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#4F46E5] font-black text-sm">{currency.symbol}</div>
                                         <input 
                                             type="number" 
-                                            className="w-full pl-9 pr-12 py-3 bg-gray-50/50 dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800 rounded-2xl outline-none text-sm font-black text-slate-800 dark:text-slate-200 shadow-sm h-[52px]" 
+                                            className="w-full pl-8 pr-11 bg-gray-50/70 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl outline-none text-sm font-black text-slate-800 dark:text-slate-200 shadow-xs h-[52px] focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400 transition-all" 
                                             value={tripInput.budget || ''} 
                                             onChange={(e) => setTripInput({...tripInput, budget: parseInt(e.target.value) || 0})} 
                                         />
-                                        <div className="absolute right-3 top-1/2 -translate-y-1/2 flex flex-col gap-0.5">
-                                            <button onClick={() => setTripInput(prev => ({...prev, budget: prev.budget + 500}))} className="p-0.5 bg-white dark:bg-slate-800 rounded-md text-slate-400 hover:text-blue-500 shadow-sm border border-slate-100 dark:border-slate-700"><Plus size={10} /></button>
-                                            <button onClick={() => setTripInput(prev => ({...prev, budget: Math.max(0, prev.budget - 500)}))} className="p-0.5 bg-white dark:bg-slate-800 rounded-md text-slate-400 hover:text-red-500 shadow-sm border border-slate-100 dark:border-slate-700"><Minus size={10} /></button>
+                                        <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex flex-col gap-0.5">
+                                            <button type="button" onClick={() => setTripInput(prev => ({...prev, budget: prev.budget + 500}))} className="p-0.5 bg-white dark:bg-slate-800 rounded text-slate-400 hover:text-indigo-600 shadow-xs border border-slate-200/70 dark:border-slate-700 transition-colors"><Plus size={10} /></button>
+                                            <button type="button" onClick={() => setTripInput(prev => ({...prev, budget: Math.max(0, prev.budget - 500)}))} className="p-0.5 bg-white dark:bg-slate-800 rounded text-slate-400 hover:text-red-500 shadow-xs border border-slate-200/70 dark:border-slate-700 transition-colors"><Minus size={10} /></button>
                                         </div>
                                     </div>
                                 </div>
                             </div>
 
-                            {/* Theme Selection */}
+                            {/* Row 3: Trip Theme Cards */}
                             <div className="space-y-2">
-                                <h3 className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest pl-1">Trip Theme</h3>
-                                <div className="grid grid-cols-4 gap-2">
+                                <h3 className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest pl-1">Trip Theme</h3>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 md:gap-4">
                                     {themeOptions.map((opt) => (
                                         <button 
+                                            type="button"
                                             key={opt.id} 
                                             onClick={() => setTripInput({...tripInput, theme: opt.id})} 
-                                            className={`py-3 px-1 rounded-2xl border-2 transition-all flex flex-col items-center justify-center gap-1.5 shadow-sm h-[76px] ${tripInput.theme === opt.id ? 'bg-[#EEF2FF] border-[#4F46E5] text-[#4F46E5]' : 'bg-gray-50/50 dark:bg-slate-900 border-slate-200/60 dark:border-slate-800 text-[#94A3B8] hover:border-slate-300'}`}
+                                            className={`py-3.5 px-3 rounded-2xl border-2 transition-all flex flex-col items-center justify-center gap-1.5 h-[78px] md:h-[90px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${tripInput.theme === opt.id ? 'bg-[#EEF2FF] dark:bg-indigo-950/50 border-[#4F46E5] text-[#4F46E5] dark:text-indigo-300 shadow-sm' : 'bg-gray-50/70 dark:bg-slate-900 border-slate-200/70 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:border-indigo-200 dark:hover:border-slate-700 hover:bg-white dark:hover:bg-slate-800/80'}`}
                                         >
-                                            <opt.icon size={20} strokeWidth={opt.id === tripInput.theme ? 3 : 2} />
-                                            <span className="text-[9px] font-black uppercase tracking-tighter">{opt.id}</span>
+                                            <opt.icon size={22} strokeWidth={opt.id === tripInput.theme ? 2.5 : 2} />
+                                            <span className="text-[10px] md:text-xs font-black uppercase tracking-wide">{opt.id}</span>
                                         </button>
                                     ))}
                                 </div>
                             </div>
 
-                            {/* Needs Selection */}
-                            <div className="space-y-3">
-                                <h3 className="text-[10px] font-black text-[#94A3B8] uppercase tracking-widest pl-1">Needs</h3>
-                                <div className="space-y-3">
-                                    <label className="flex items-center gap-3 cursor-pointer group">
-                                        <div 
-                                            onClick={() => setTripInput(prev => ({ ...prev, needsItinerary: !prev.needsItinerary }))}
-                                            className={`w-6 h-6 rounded-md border-2 flex items-center justify-center transition-all ${tripInput.needsItinerary ? 'bg-blue-600 border-blue-600 outline-none' : 'bg-transparent border-blue-200'}`}
-                                        >
-                                            {tripInput.needsItinerary && <Check size={16} className="text-white" strokeWidth={4} />}
-                                        </div>
-                                        <div className="flex items-center gap-2" onClick={() => setTripInput(prev => ({ ...prev, needsItinerary: !prev.needsItinerary }))}>
-                                            <span className="font-bold text-[#1E293B] dark:text-white text-lg">Itinerary</span>
-                                        </div>
-                                    </label>
-
-                                    <label className="flex items-center gap-3 cursor-pointer group">
-                                        <div 
-                                            onClick={() => setTripInput(prev => ({ ...prev, needsFlight: !prev.needsFlight }))}
-                                            className={`w-6 h-6 rounded-md border-2 flex items-center justify-center transition-all ${tripInput.needsFlight ? 'bg-blue-600 border-blue-600 outline-none' : 'bg-transparent border-blue-200'}`}
-                                        >
-                                            {tripInput.needsFlight && <Check size={16} className="text-white" strokeWidth={4} />}
-                                        </div>
-                                        <div className="flex items-center gap-2" onClick={() => setTripInput(prev => ({ ...prev, needsFlight: !prev.needsFlight }))}>
-                                            <span className="font-bold text-[#1E293B] dark:text-white text-lg">Book Flight</span>
-                                        </div>
-                                    </label>
-
-                                    <label className="flex items-center gap-3 cursor-pointer group">
-                                        <div 
-                                            onClick={() => setTripInput(prev => ({ ...prev, needsAccommodation: !prev.needsAccommodation }))}
-                                            className={`w-6 h-6 rounded-md border-2 flex items-center justify-center transition-all ${tripInput.needsAccommodation ? 'bg-blue-600 border-blue-600' : 'bg-transparent border-blue-200'}`}
-                                        >
-                                            {tripInput.needsAccommodation && <Check size={16} className="text-white" strokeWidth={4} />}
-                                        </div>
-                                        <span onClick={() => setTripInput(prev => ({ ...prev, needsAccommodation: !prev.needsAccommodation }))} className="font-bold text-[#1E293B] dark:text-white text-lg">Book Accommodation</span>
-                                    </label>
+                            {/* Row 4: Travel Needs */}
+                            <div className="space-y-2">
+                                <h3 className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest pl-1">Travel Needs</h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    {[
+                                        { key: 'needsItinerary', label: 'Itinerary' },
+                                        { key: 'needsFlight', label: 'Book Flight' },
+                                        { key: 'needsAccommodation', label: 'Book Accommodation' },
+                                    ].map((item) => {
+                                        const checked = Boolean((tripInput as any)[item.key]);
+                                        return (
+                                            <button
+                                                type="button"
+                                                key={item.key}
+                                                onClick={() => setTripInput(prev => ({ ...prev, [item.key]: !(prev as any)[item.key] }))}
+                                                className={`flex items-center gap-3 px-4 py-3.5 rounded-2xl border transition-all text-left h-[54px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
+                                                    checked
+                                                        ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-300 dark:border-indigo-700 text-slate-900 dark:text-white shadow-xs'
+                                                        : 'bg-gray-50/70 dark:bg-slate-900 border-slate-200/70 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                                                }`}
+                                            >
+                                                <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all shrink-0 ${checked ? 'bg-[#4F46E5] border-[#4F46E5]' : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600'}`}>
+                                                    {checked && <Check size={13} className="text-white" strokeWidth={4} />}
+                                                </div>
+                                                <span className="font-bold text-sm">{item.label}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
 
-                            {/* Main CTA */}
-                            <div className="pt-2">
+                            {/* Primary CTA */}
+                            <div className="pt-2 md:flex md:justify-end">
                                 <button 
+                                    type="button"
                                     onClick={handleGenerate} 
-                                    className="w-full h-[55px] bg-[#9333EA] hover:bg-purple-700 text-white rounded-2xl font-black text-lg shadow-xl shadow-purple-500/25 transition-all hover:scale-[1.01] active:scale-[0.98] flex items-center justify-center gap-3"
+                                    className="w-full md:w-auto md:min-w-[220px] md:px-10 h-[54px] bg-[#9333EA] hover:bg-purple-700 text-white rounded-2xl font-black text-base shadow-lg shadow-purple-500/20 transition-all hover:shadow-xl hover:shadow-purple-500/25 active:scale-[0.98] flex items-center justify-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500/50"
                                 >
-                                    <Sparkles size={24} className="fill-current" /> Generate Plan
+                                    <Sparkles size={20} className="fill-current" /> Generate Plan
                                 </button>
                             </div>
                         </div>
@@ -1241,19 +1340,21 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
 
                     {step === 'result' && tripResult && (
                         <div className="flex flex-col h-full animate-fade-in bg-white dark:bg-slate-950">
-                            <div className="px-6 pt-3 pb-0 shrink-0">
-                                <div className="flex flex-col gap-1 mb-1">
-                                    <div className="flex items-center gap-2.5 flex-wrap">
-                                        <h1 className="text-2xl font-black text-[#0F172A] dark:text-white tracking-tighter leading-tight">{tripResult.destination}</h1>
-                                        <span className="px-2 py-1 bg-[#EEF2FF] text-[#4F46E5] rounded-md text-[9px] font-black uppercase tracking-wider">{tripInput.theme} TRIP</span>
+                            <div className="px-6 pt-4 pb-0 shrink-0 border-b border-slate-100 dark:border-slate-800">
+                                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-2 mb-3">
+                                    <div className="flex flex-col gap-1">
+                                        <div className="flex items-center gap-2.5 flex-wrap">
+                                            <h1 className="text-2xl md:text-3xl font-black text-[#0F172A] dark:text-white tracking-tighter leading-tight">{tripResult.destination}</h1>
+                                            <span className="px-2.5 py-1 bg-[#EEF2FF] dark:bg-indigo-950/60 text-[#4F46E5] dark:text-indigo-300 rounded-md text-[9px] font-black uppercase tracking-wider">{tripInput.theme} TRIP</span>
+                                        </div>
+                                        <p className="text-sm font-bold text-[#64748B] dark:text-slate-400">{tripResult.dates} • {tripResult.travelers} Travelers</p>
                                     </div>
-                                    <p className="text-sm font-bold text-[#64748B] dark:text-slate-400">{tripResult.dates} • {tripResult.travelers} Travelers</p>
+                                    <div className="flex flex-col md:items-end gap-0">
+                                        <p className="text-[10px] text-[#94A3B8] font-black uppercase tracking-widest">TOTAL EST. COST</p>
+                                        <p className="text-3xl md:text-4xl font-black text-[#10B981] leading-none">{formatCurrency(tripResult.totalEstimatedCost, userProfile.currency)}</p>
+                                    </div>
                                 </div>
-                                <div className="flex flex-col gap-0 mb-2">
-                                    <p className="text-[10px] text-[#94A3B8] font-black uppercase tracking-widest">TOTAL EST. COST</p>
-                                    <p className="text-4xl font-black text-[#10B981] leading-none">{formatCurrency(tripResult.totalEstimatedCost, userProfile.currency)}</p>
-                                </div>
-                                <div className="flex gap-4 border-b border-slate-100 dark:border-slate-800 overflow-x-auto no-scrollbar">
+                                <div className="flex gap-5 overflow-x-auto no-scrollbar">
                                     {tabs.map(tab => (
                                         <button 
                                           key={tab} 
@@ -1267,109 +1368,15 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
                             </div>
                             
                             <div className="flex-1 p-0 bg-slate-50 dark:bg-slate-900/30 overflow-y-auto no-scrollbar overflow-x-hidden relative">
-                                 {/* Route Tab (Mounted for Capture) */}
-                                 <div className={activeTab === 'Route' ? 'flex flex-col h-full animate-fade-in' : 'opacity-0 absolute pointer-events-none w-full h-full'}>
-                                     {tripResult && (
-                                         <div className="max-w-3xl mx-auto space-y-6 pb-24 p-6 no-scrollbar overflow-y-auto h-full w-full">
-                                             <RouteMap ref={routeMapRef} route={tripResult.route || []} />
-                                             
-                                             <div className="bg-white dark:bg-slate-800 p-5 rounded-[2rem] border border-slate-100 dark:border-slate-700 shadow-sm space-y-4">
-                                                 <div className="flex items-center justify-between">
-                                                     <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-                                                         <Navigation className="text-blue-600" size={20} /> Complete Trip Route
-                                                     </h3>
-                                                     <button 
-                                                         onClick={handleViewTripOnMap}
-                                                         className="w-10 h-10 bg-blue-50 dark:bg-blue-900/10 rounded-full flex items-center justify-center text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white transition-all shadow-sm"
-                                                     >
-                                                         <ExternalLink size={18} />
-                                                     </button>
-                                                 </div>
-                                                 
-                                                 <div className="relative pt-2 pb-2">
-                                                     <div className="absolute left-[21px] top-4 bottom-4 w-0.5 bg-gradient-to-b from-blue-500 via-indigo-500 to-purple-500 rounded-full" />
-                                                     
-                                                     <div className="space-y-8 relative">
-                                                         {tripResult.route && tripResult.route.length > 0 ? (
-                                                          tripResult.route.map((segment, idx) => {
-                                                             const ModeIcon = {
-                                                                 'Flight': Plane,
-                                                                 'Car': Car,
-                                                                 'Bus': Bus,
-                                                                 'Train': Train,
-                                                                 'Walking': Footprints
-                                                             }[segment.mode] || Compass;
-
-                                                             return (
-                                                                 <div key={idx} className="flex gap-6 items-start">
-                                                                     <div className="relative z-10">
-                                                                         <div className="w-[44px] h-[44px] bg-white dark:bg-slate-900 rounded-2xl border-4 border-slate-50 dark:border-slate-800 flex items-center justify-center text-blue-600 shadow-xl">
-                                                                             <ModeIcon size={18} />
-                                                                         </div>
-                                                                     </div>
-                                                                     <div className="flex-1 space-y-1 bg-white dark:bg-slate-800/50 p-3.5 rounded-2xl border border-slate-50 dark:border-slate-700/50 shadow-sm transition-all hover:shadow-md relative group/card">
-                                                                         <div className="flex justify-between items-start gap-2">
-                                                                             <div className="min-w-0">
-                                                                                 <p className="text-[10px] font-black text-blue-600 uppercase tracking-widest leading-none mb-1">{segment.mode}</p>
-                                                                                 <p className="font-bold text-sm text-slate-800 dark:text-white truncate">{segment.from}</p>
-                                                                             </div>
-                                                                             <div className="text-right shrink-0 flex flex-col items-end gap-2">
-                                                                                 <div className="flex flex-col items-end">
-                                                                                     <p className="text-[11px] font-black text-slate-900 dark:text-white leading-none">{segment.duration}</p>
-                                                                                     {segment.distance && <p className="text-[9px] font-bold text-slate-400 mt-1 uppercase tracking-tighter">{segment.distance}</p>}
-                                                                                 </div>
-                                                                                 <button 
-                                                                                     onClick={() => handleViewSegmentOnMap(segment)}
-                                                                                     className="p-1.5 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-600 hover:text-white transition-all opacity-0 group-hover/card:opacity-100"
-                                                                                     title="View this segment on Map"
-                                                                                 >
-                                                                                     <MapIcon size={14} />
-                                                                                 </button>
-                                                                             </div>
-                                                                         </div>
-                                                                         <div className="pt-2 flex items-center gap-2">
-                                                                             <div className="flex-1 h-px bg-slate-100 dark:bg-slate-700" />
-                                                                             <ArrowRight size={10} className="text-slate-300" />
-                                                                             <div className="flex-1 h-px bg-slate-100 dark:bg-slate-700" />
-                                                                         </div>
-                                                                         <div className="pt-1">
-                                                                             <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest pl-0.5 leading-none mb-1">Destination</p>
-                                                                             <p className="font-bold text-sm text-slate-700 dark:text-slate-300 truncate">{segment.to}</p>
-                                                                         </div>
-                                                                     </div>
-                                                                 </div>
-                                                             );
-                                                         })
-                                                     ) : (
-                                                         <div className="text-center py-6 px-4 bg-slate-50 dark:bg-slate-900/40 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700">
-                                                             <Compass size={24} className="text-blue-500 mx-auto mb-1.5 opacity-60" />
-                                                             <p className="font-bold text-xs text-slate-700 dark:text-slate-300">Route segments are calculated automatically from itinerary waypoints.</p>
-                                                             <p className="text-[10px] text-slate-400 mt-0.5">Use "View Full Route in Google Maps" below for live turn-by-turn navigation.</p>
-                                                         </div>
-                                                     )}
-                                                     </div>
-                                                 </div>
-                                                 
-                                                 <button 
-                                                     onClick={handleViewTripOnMap}
-                                                     className="w-full h-[55px] bg-[#EEF2FF] dark:bg-blue-900/10 text-blue-600 dark:text-blue-400 rounded-2xl font-black text-sm flex items-center justify-center gap-3 transition-all hover:bg-blue-600 hover:text-white group border border-blue-100 dark:border-blue-900/30"
-                                                 >
-                                                     <MapIcon size={20} className="group-hover:rotate-12 transition-transform" /> View Full Route in Google Maps
-                                                 </button>
-                                             </div>
-                                         </div>
-                                     )}
-                                 </div>
-
-                                 {/* Other Tabs */}
-                                 <div className={activeTab === 'Route' ? 'hidden' : 'h-full w-full'}>
+                                 {/* Tabs */}
+                                 <div className="h-full w-full">
                                      {activeTab === 'Overview' && (
-                                    <div className="max-w-4xl mx-auto space-y-4 animate-fade-in pb-24 p-4">
-                                        <div className="bg-white dark:bg-slate-800 p-4 rounded-[1.5rem] border border-slate-100 dark:border-slate-700 shadow-sm">
+                                    <div className="max-w-6xl mx-auto space-y-5 animate-fade-in pb-24 p-4 md:p-6">
+                                        <div className="bg-white dark:bg-slate-800 p-4 md:p-6 rounded-[1.5rem] border border-slate-100 dark:border-slate-700 shadow-sm">
                                             <h3 className="text-base font-black text-slate-900 dark:text-white mb-3 flex items-center gap-2">
                                                 <Sparkles className="text-[#EAB308] fill-current" size={20} /> Curated Highlights
                                             </h3>
-                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                                                 {(tripResult.highlights || []).map((h, i) => (
                                                     <div key={i} className="p-3 bg-slate-50 dark:bg-slate-900 rounded-[1rem] flex items-center gap-3">
                                                         <div className="w-7 h-7 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center font-black text-xs shrink-0">{i+1}</div>
@@ -1379,95 +1386,92 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
                                             </div>
                                         </div>
 
-                                            {(tripInput.needsFlight || (tripResult.flights && (tripResult.flights.outbound?.length > 0 || tripResult.flights.return?.length > 0))) && (
-                                                <div className="bg-white dark:bg-slate-800 p-4 rounded-[1.5rem] border border-slate-100 dark:border-slate-700 shadow-sm">
-                                                    <h3 className="text-base font-black text-slate-900 dark:text-white mb-3 flex items-center gap-2">
-                                                        <Plane className="text-[#4F46E5]" size={20} /> Flight Summary
-                                                    </h3>
-                                                    <div className="space-y-4">
-                                                        {['outbound', 'return'].map((type, i) => {
-                                                        const flight = tripResult.flights[type as keyof typeof tripResult.flights][0];
-                                                        if (!flight) return null;
-                                                        const isOutbound = type === 'outbound';
-                                                        
-                                                        return (
-                                                            <div key={type} className="p-4 bg-slate-50 dark:bg-slate-900 rounded-[1.5rem] border border-slate-100 border-slate-800 relative overflow-hidden">
-                                                            <div className="flex justify-between items-start mb-4">
-                                                                <div className="flex items-center gap-3">
-                                                                <div className="w-12 h-12 bg-white rounded-xl p-1.5 shadow-sm border border-gray-100 flex items-center justify-center overflow-hidden shrink-0">
-                                                                    <img src={flight.logo} alt="Logo" className="w-full h-full object-contain" />
-                                                                </div>
-                                                                <div>
-                                                                    <h4 className="font-black text-base text-slate-900 dark:text-white leading-none">{flight.airline}</h4>
-                                                                    <p className="text-[11px] font-bold text-gray-400 mt-1 uppercase tracking-wider">{flight.flightNumber}</p>
-                                                                </div>
-                                                                </div>
-                                                                <span className={`px-2.5 py-1 rounded text-[9px] font-black uppercase tracking-wider ${isOutbound ? 'bg-[#EEF2FF] text-[#4F46E5]' : 'bg-[#F5F3FF] text-[#7C3AED]'}`}>
-                                                                {type}
-                                                                </span>
-                                                            </div>
-                                                            
-                                                            <div className="flex items-center justify-between relative mb-2 px-2">
-                                                                <div className="z-10 bg-slate-50 dark:bg-slate-900 pr-4">
-                                                                <p className="text-2xl font-black text-[#0F172A] dark:text-white tracking-tighter">{flight.origin}</p>
-                                                                </div>
-                                                                
-                                                                <div className="flex-1 relative flex flex-col items-center">
-                                                                <div className="w-full h-[2px] border-t-2 border-dashed border-gray-300 relative flex items-center justify-center">
-                                                                    <div className="absolute left-0 -top-[3px] w-2 h-2 rounded-full bg-gray-300" />
-                                                                    <Plane size={14} className="text-gray-300 absolute bg-slate-50 dark:bg-slate-900 px-0.5" />
-                                                                    <div className="absolute right-0 -top-[3px] w-2 h-2 rounded-full bg-gray-300" />
-                                                                </div>
-                                                                <div className="mt-4 px-3 py-1 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-full shadow-sm">
-                                                                    <p className="text-[10px] font-black text-gray-400 whitespace-nowrap">Duration: {flight.duration}</p>
-                                                                </div>
-                                                                </div>
+                                        {/* Phase 3, Stage 5: Intelligent Budget Breakdown */}
+                                        <BudgetBreakdownCard
+                                            targetCurrency={userProfile.currency || 'INR'}
+                                            plannedBudget={tripInput.budget}
+                                            tripDays={Math.max(1, tripResult.itinerary?.length || 1)}
+                                            travelers={tripInput.travelers || tripResult.travelers || 1}
+                                            itinerary={tripResult.itinerary || []}
+                                            selectedFlightOffer={
+                                                tripResult.flightOffers?.find(
+                                                    (o) => o.id === tripResult.selectedOfferId
+                                                ) || null
+                                            }
+                                            selectedHotelRate={
+                                                selectedHotel
+                                                    ? {
+                                                          hotelName: selectedHotel.hotelName,
+                                                          rate: selectedHotel.rate,
+                                                          isVerified: selectedHotel.isVerified,
+                                                      }
+                                                    : null
+                                            }
+                                            estimatedHotelPerNight={
+                                                selectedHotel
+                                                    ? null
+                                                    : tripResult.hotel?.pricePerNight
+                                                    ? { amount: tripResult.hotel.pricePerNight, currency: 'USD' }
+                                                    : null
+                                            }
+                                        />
 
-                                                                <div className="z-10 bg-slate-50 dark:bg-slate-900 pl-4 text-right">
-                                                                <p className="text-2xl font-black text-[#0F172A] dark:text-white tracking-tighter">{flight.destination}</p>
-                                                                </div>
-                                                            </div>
-
-                                                            <div className="flex justify-between items-center mt-2 px-1">
-                                                                <div>
-                                                                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wide">Boarding</p>
-                                                                <p className="text-base font-black text-[#4F46E5]">{flight.departureTime}</p>
-                                                                </div>
-                                                                <div className="text-right">
-                                                                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wide">Dropping</p>
-                                                                <p className="text-base font-black text-[#4F46E5]">{flight.arrivalTime}</p>
-                                                                </div>
-                                                            </div>
-                                                            </div>
-                                                        );
-                                                        })}
-                                                    </div>
-                                                </div>
+                                            {(tripInput.needsFlight || (tripResult.flightOffers && tripResult.flightOffers.length > 0)) && (
+                                                <FlightSummaryCard
+                                                    originLocationName={originContext?.displayName || rawOriginName}
+                                                    originContext={originContext}
+                                                    destinationLocationName={destinationContext?.displayName || tripResult.destination}
+                                                    destinationContext={destinationContext}
+                                                    departureDate={tripInput.startDate}
+                                                    returnDate={tripInput.endDate}
+                                                    travelers={tripInput.travelers || tripResult.travelers || 1}
+                                                    targetCurrency={userProfile.currency || 'INR'}
+                                                    initialOffers={tripResult.flightOffers}
+                                                    selectedOfferId={tripResult.selectedOfferId}
+                                                    onOffersLoaded={(loadedOffers: FlightOffer[]) => {
+                                                        setTripResult(prev => prev ? { ...prev, flightOffers: loadedOffers } : prev);
+                                                    }}
+                                                    onSelectOffer={(offer: FlightOffer) => {
+                                                        const mapped = mapOfferToFlightOptions(offer);
+                                                        setTripResult(prev => {
+                                                            if (!prev) return prev;
+                                                            const updated: DreamTripResult = {
+                                                                ...prev,
+                                                                selectedOfferId: offer.id,
+                                                                flights: mapped,
+                                                            };
+                                                            if (onUpdatePlan) onUpdatePlan(updated);
+                                                            return updated;
+                                                        });
+                                                    }}
+                                                />
                                             )}
 
                                             {/* Action Buttons Section */}
-                                        <div className="pt-2 space-y-2">
+                                        <div className="pt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
                                             {/* Confirm and Book Button */}
                                             <button 
                                                 onClick={() => { onSave(tripResult); onClose(); }} 
                                                 className="w-full h-[55px] bg-[#9333EA] hover:bg-purple-700 text-white rounded-2xl font-black text-lg shadow-xl shadow-purple-500/25 transition-all hover:scale-[1.01] active:scale-[0.98] flex items-center justify-center gap-3"
                                             >
-                                                <Sparkles size={24} className="fill-current" /> Confirm and Book
+                                                <Sparkles size={22} className="fill-current" /> Confirm and Book
                                             </button>
                                             
                                             {/* Export Plan Button */}
                                             <button 
                                                 onClick={handleExportPlan} 
-                                                className="w-full h-[55px] bg-[#9333EA] hover:bg-purple-700 text-white rounded-2xl font-black text-lg shadow-xl shadow-purple-500/25 transition-all hover:scale-[1.01] active:scale-[0.98] flex items-center justify-center gap-3"
+                                                className="w-full h-[55px] bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-2xl font-black text-lg shadow-lg transition-all hover:scale-[1.01] active:scale-[0.98] flex items-center justify-center gap-3"
                                             >
-                                                <FileText size={24} /> Export Plan
+                                                <FileText size={22} /> Export Plan
                                             </button>
                                         </div>
                                     </div>
                                 )}
 
                                 {activeTab === 'Itinerary' && (
-                                    <div className="max-w-3xl mx-auto space-y-4 pb-24 p-4">
+                                    <div className="max-w-6xl mx-auto pb-24 p-4 md:p-6">
+                                        <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start">
+                                        <div className="space-y-4 min-w-0">
                                         {/* Feature 4: Planned vs Actual summary pill banner */}
                                         <div className="flex items-center justify-between p-3.5 bg-gradient-to-r from-emerald-500/10 via-indigo-500/10 to-purple-500/10 border border-emerald-500/20 dark:border-emerald-500/30 rounded-2xl">
                                             <div className="flex items-center gap-2">
@@ -1481,7 +1485,7 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
                                             </div>
                                             <button
                                                 onClick={() => setIsSummaryModalOpen(true)}
-                                                className="px-3 py-1.5 bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/60 rounded-xl text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-900/30 transition-all shadow-xs"
+                                                className="px-3 py-1.5 bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/60 rounded-xl text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-900/30 transition-all shadow-xs shrink-0"
                                             >
                                                 View Summary
                                             </button>
@@ -1606,89 +1610,77 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
                                                 </div>
                                             </div>
                                         ))}
+                                        </div>
+
+                                        {/* Desktop Sticky Trip Summary Sidebar */}
+                                        <aside className="hidden lg:block sticky top-4 space-y-4">
+                                            <div className="bg-white dark:bg-slate-800 p-5 rounded-[1.5rem] border border-slate-100 dark:border-slate-700 shadow-sm space-y-4">
+                                                <h4 className="text-xs font-black uppercase tracking-widest text-slate-400">Trip Summary</h4>
+                                                <div className="space-y-2.5 text-xs">
+                                                    <div className="flex justify-between items-center">
+                                                        <span className="text-slate-500 dark:text-slate-400 font-medium">Destination</span>
+                                                        <span className="font-black text-slate-900 dark:text-white truncate max-w-[140px]">{tripResult.destination}</span>
+                                                    </div>
+                                                    <div className="flex justify-between items-center">
+                                                        <span className="text-slate-500 dark:text-slate-400 font-medium">Days</span>
+                                                        <span className="font-black text-slate-900 dark:text-white">{(tripResult.itinerary || []).length}</span>
+                                                    </div>
+                                                    <div className="flex justify-between items-center">
+                                                        <span className="text-slate-500 dark:text-slate-400 font-medium">Activities</span>
+                                                        <span className="font-black text-slate-900 dark:text-white">
+                                                            {(tripResult.itinerary || []).reduce((acc, d) => acc + (d.activities?.length || 0), 0)}
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex justify-between items-center">
+                                                        <span className="text-slate-500 dark:text-slate-400 font-medium">Travelers</span>
+                                                        <span className="font-black text-slate-900 dark:text-white">{tripResult.travelers}</span>
+                                                    </div>
+                                                    <div className="pt-2.5 border-t border-slate-100 dark:border-slate-700 flex justify-between items-center">
+                                                        <span className="text-slate-500 dark:text-slate-400 font-bold">Est. Cost</span>
+                                                        <span className="font-black text-emerald-600 dark:text-emerald-400 text-sm">
+                                                            {formatCurrency(tripResult.totalEstimatedCost, userProfile.currency)}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    onClick={() => setIsSummaryModalOpen(true)}
+                                                    className="w-full py-2.5 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-black transition-colors"
+                                                >
+                                                    Planned vs Actual Report
+                                                </button>
+                                            </div>
+                                        </aside>
+                                        </div>
                                     </div>
                                 )}
 
 
 
                                 {activeTab === 'Accommodation' && (
-                                    <div className="animate-fade-in bg-white dark:bg-slate-950 pb-24">
-                                        <div className="relative h-64 md:h-80 w-full overflow-hidden">
-                                            <img src={tripResult.hotel.image} className="w-full h-full object-cover" alt="Hotel" />
-                                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-                                            <div className="absolute bottom-6 left-6 right-6 text-white">
-                                                <h1 className="text-3xl md:text-4xl font-black tracking-tighter leading-tight mb-2">{tripResult.hotel.name}</h1>
-                                                <div className="flex items-center gap-2 font-bold text-sm opacity-90">
-                                                    <span>Hotel</span>
-                                                    <span>•</span>
-                                                    <span className="flex items-center gap-1">{tripResult.hotel.rating} Stars <Star size={14} className="fill-yellow-400 text-yellow-400" /></span>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div className="px-6 py-6 space-y-6">
-                                            <section className="space-y-3">
-                                                <h2 className="text-2xl font-black text-[#0F172A] dark:text-white tracking-tight">About this place</h2>
-                                                <p className="text-[#64748B] dark:text-gray-400 text-lg font-medium leading-relaxed">
-                                                    Experience world-class service and comfort at {tripResult.hotel.name}. Located perfectly for exploring the city, this hotel offers exceptional amenities and a unique atmosphere.
-                                                </p>
-                                            </section>
-
-                                            <section className="space-y-4">
-                                                <h2 className="text-xl font-black text-[#0F172A] dark:text-white tracking-tight">Amenities</h2>
-                                                <div className="grid grid-cols-2 gap-y-4 gap-x-4">
-                                                    <div className="flex items-center gap-4">
-                                                        <div className="w-11 h-11 bg-slate-100 dark:bg-slate-800 rounded-xl flex items-center justify-center text-[#64748B]"><Bed size={20} /></div>
-                                                        <span className="text-base font-bold text-[#1E293B] dark:text-slate-300 leading-tight">Luxury Rooms</span>
-                                                    </div>
-                                                    <div className="flex items-center gap-4">
-                                                        <div className="w-11 h-11 bg-slate-100 dark:bg-slate-800 rounded-xl flex items-center justify-center text-[#64748B]"><Utensils size={20} /></div>
-                                                        <span className="text-base font-bold text-[#1E293B] dark:text-slate-300 leading-tight">Breakfast Included</span>
-                                                    </div>
-                                                    <div className="flex items-center gap-4">
-                                                        <div className="w-11 h-11 bg-slate-100 dark:bg-slate-800 rounded-xl flex items-center justify-center text-[#64748B]"><Wifi size={20} /></div>
-                                                        <span className="text-base font-bold text-[#1E293B] dark:text-slate-300 leading-tight">Free Wifi</span>
-                                                    </div>
-                                                    <div className="flex items-center gap-4">
-                                                        <div className="w-11 h-11 bg-slate-100 dark:bg-slate-800 rounded-xl flex items-center justify-center text-[#64748B]"><Compass size={20} /></div>
-                                                        <span className="text-base font-bold text-[#1E293B] dark:text-slate-300 leading-tight">City Center</span>
-                                                    </div>
-                                                </div>
-                                            </section>
-
-                                            <div className="bg-[#EFF6FF] dark:bg-blue-900/10 p-4 rounded-xl border border-blue-100 dark:border-blue-900/30 flex items-center gap-3 mb-4">
-                                                <div className="w-10 h-10 bg-white dark:bg-blue-800 rounded-full flex items-center justify-center text-blue-600 dark:text-blue-200 shadow-sm"><Users size={18} /></div>
-                                                <span className="font-bold text-blue-800 dark:text-blue-300">Approx. {formatCurrency(tripResult.hotel.pricePerNight, userProfile.currency)} / person</span>
-                                            </div>
-
-                                            <section className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm space-y-3">
-                                                <h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">Ready to book?</h2>
-                                                <div className="space-y-2">
-                                                    <div className="flex justify-between items-center">
-                                                        <span className="font-bold text-[#64748B] dark:text-gray-400">Check-in</span>
-                                                        <span className="font-black text-[#1E293B] dark:text-white">3:00 PM</span>
-                                                    </div>
-                                                    <div className="flex justify-between items-center">
-                                                        <span className="font-bold text-[#64748B] dark:text-gray-400">Check-out</span>
-                                                        <span className="font-black text-[#1E293B] dark:text-white">11:00 AM</span>
-                                                    </div>
-                                                </div>
-                                                <div className="pt-2 space-y-3">
-                                                    <button 
-                                                        onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(tripResult.hotel.name + ' ' + tripResult.hotel.address)}`, '_blank')}
-                                                        className="w-full h-[55px] bg-[#9333EA] hover:bg-purple-700 text-white rounded-2xl font-black text-lg shadow-xl shadow-purple-500/25 transition-all flex items-center justify-center gap-3 active:scale-[0.98]"
-                                                    >
-                                                        <MapIcon size={22} /> View on Map
-                                                    </button>
-                                                </div>
-                                            </section>
-                                        </div>
+                                    <div className="animate-fade-in bg-slate-50 dark:bg-slate-950 max-w-6xl mx-auto p-0 md:p-4">
+                                        <HotelAvailabilityCard
+                                            departureCity={originContext?.displayName || rawOriginName}
+                                            destinationName={destinationContext?.displayName || tripResult.destination}
+                                            destinationContext={destinationContext}
+                                            checkInDate={tripInput.startDate}
+                                            checkOutDate={tripInput.endDate}
+                                            travelers={tripInput.travelers || tripResult.travelers || 1}
+                                            targetCurrency={userProfile.currency || 'INR'}
+                                            userPreferences={userPreferences}
+                                            learnedPreferences={learnedPreferences}
+                                            tripTheme={tripInput.theme}
+                                            plannedBudget={tripInput.budget}
+                                            selectedFlightCostInTargetCurrency={null}
+                                            itinerary={tripResult.itinerary || []}
+                                            selectedHotel={selectedHotel}
+                                            onSelectHotel={setSelectedHotel}
+                                        />
                                     </div>
                                 )}
 
                                 {activeTab === 'Visa' && (
-                                    <div className="max-w-md mx-auto space-y-4 pb-24 p-6">
-                                        <div className="space-y-3">
+                                    <div className="max-w-3xl mx-auto space-y-5 pb-24 p-6">
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                             {visaDocumentTypes.map((doc, idx) => {
                                                 const isThisTypeUploaded = visaFiles.length > idx;
                                                 return (
@@ -1757,13 +1749,13 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
         )}
 
         {activeSection === 'city' && (
-                <div className="p-4 h-full animate-fade-in bg-white dark:bg-slate-950 no-scrollbar">
+                <div className="p-4 md:p-6 xl:p-10 min-h-full animate-fade-in bg-slate-50/60 dark:bg-slate-950 no-scrollbar max-w-[1600px] mx-auto w-full">
                     <CityGuideSection onAddToWishlist={onAddToWishlist} onRemoveFromWishlist={onRemoveFromWishlist} itinerary={itinerary} />
                 </div>
             )}
 
             {activeSection === 'country' && (
-                <div className="p-4 h-full animate-fade-in bg-white dark:bg-slate-950 no-scrollbar">
+                <div className="p-4 md:p-6 xl:p-10 min-h-full animate-fade-in bg-slate-50/60 dark:bg-slate-950 no-scrollbar max-w-[1600px] mx-auto w-full">
                     <CountryGuideSection onAddToWishlist={onAddToWishlist} onRemoveFromWishlist={onRemoveFromWishlist} itinerary={itinerary} />
                 </div>
             )}
@@ -1784,6 +1776,7 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
           budget={tripInput.budget || tripResult.totalEstimatedCost}
           theme={tripInput.theme}
           userPreferences={userPreferences}
+          learnedBehavior={tripResult ? aggregateUserBehavior([tripResult]) : null}
           userId={userId}
           onApply={handleApplyReplan}
           currencySymbol={currency.symbol}

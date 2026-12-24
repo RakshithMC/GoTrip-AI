@@ -29,6 +29,8 @@ function cacheTripMeta(userId: string, trip: DreamTripResult) {
     const meta = {
       hotel: trip.hotel,
       flights: trip.flights,
+      flightOffers: trip.flightOffers,
+      selectedOfferId: trip.selectedOfferId,
       visa: trip.visa,
       route: trip.route,
     };

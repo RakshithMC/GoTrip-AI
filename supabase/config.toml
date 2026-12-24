@@ -6,3 +6,18 @@ verify_jwt = true
 
 [functions.gemini-plan]
 verify_jwt = true
+
+[functions.flight-search]
+verify_jwt = true
+
+[functions.hotelbeds-mtls-test]
+verify_jwt = true
+
+[functions.hotelbeds-destinations]
+verify_jwt = true
+
+[functions.hotelbeds-sync-destinations]
+verify_jwt = true
+
+[functions.hotelbeds-hotel-search]
+verify_jwt = true

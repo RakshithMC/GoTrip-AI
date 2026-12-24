@@ -1,27 +1,17 @@
-import { DreamTripInput, DreamTripResult, HotelOption, FlightOption, TripTheme, DailyItinerary } from '../types';
+import { DreamTripInput, DreamTripResult, GeneratedPlace, HotelOption, LearnedUserBehavior, TripTheme, DailyItinerary, UserPreferences } from '../types';
 import { v4 as uuidv4 } from 'uuid';
 import { MOCK_DB } from './data';
+import {
+  normalizeAttractionCandidate,
+  normalizeGeneratedPlaceCandidate,
+  rankRecommendations,
+  selectRecommendationsForTrip,
+} from './recommendationService';
+import { optimizeDayItinerary } from './itineraryOptimizer';
 
 // --- Helper Data & Functions ---
-
-const AIRLINES = [
-  { name: 'Emirates', code: 'EK', logo: 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Qatar Airways', code: 'QR', logo: 'https://images.unsplash.com/photo-1610427958925-562752174620?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Singapore Airlines', code: 'SQ', logo: 'https://images.unsplash.com/photo-1559628236-40755eb13576?auto=format&fit=crop&w=100&q=80' },
-  { name: 'British Airways', code: 'BA', logo: 'https://images.unsplash.com/photo-1542296332-2e44a996aaad?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Lufthansa', code: 'LH', logo: 'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Air France', code: 'AF', logo: 'https://images.unsplash.com/photo-1559519529-26b9246466c8?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Delta', code: 'DL', logo: 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?auto=format&fit=crop&w=100&q=80' },
-  { name: 'United', code: 'UA', logo: 'https://images.unsplash.com/photo-1610427958925-562752174620?auto=format&fit=crop&w=100&q=80' },
-  { name: 'American Airlines', code: 'AA', logo: 'https://images.unsplash.com/photo-1542296332-2e44a996aaad?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Etihad', code: 'EY', logo: 'https://images.unsplash.com/photo-1559628236-40755eb13576?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Turkish Airlines', code: 'TK', logo: 'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Qantas', code: 'QF', logo: 'https://images.unsplash.com/photo-1559519529-26b9246466c8?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Cathay Pacific', code: 'CX', logo: 'https://images.unsplash.com/photo-1542296332-2e44a996aaad?auto=format&fit=crop&w=100&q=80' },
-  { name: 'ANA', code: 'NH', logo: 'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=100&q=80' },
-  { name: 'KLM', code: 'KL', logo: 'https://images.unsplash.com/photo-1559519529-26b9246466c8?auto=format&fit=crop&w=100&q=80' },
-  { name: 'Swiss', code: 'LX', logo: 'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=100&q=80' }
-];
+// NOTE: Flight data is no longer mocked here. Phase 1 fetches real flight offers
+// via the authenticated Supabase `flight-search` Edge Function (Duffel API v2).
 
 const AIRPORT_CODES: Record<string, string> = {
   'New York': 'JFK', 'London': 'LHR', 'Paris': 'CDG', 'Tokyo': 'HND', 'Haneda': 'HND', 'Narita': 'NRT',
@@ -144,7 +134,13 @@ function buildDestinationItinerary(
   destName: string,
   theme: TripTheme,
   daysCount: number,
-  startDate: string
+  startDate: string,
+  options?: {
+    userPreferences?: UserPreferences | null;
+    learnedBehavior?: LearnedUserBehavior | null;
+    cityGuidePlaces?: GeneratedPlace[];
+    tripBudget?: number;
+  }
 ): DailyItinerary[] {
   const normalizedDest = destName.toLowerCase();
   const realCity = MOCK_DB.cities.find(c => 
@@ -155,14 +151,36 @@ function buildDestinationItinerary(
   const cityRestaurants = realCity ? MOCK_DB.restaurants.filter(r => r.cityId === realCity.id) : [];
   const cityExperiences = realCity ? (realCity.experiences || []) : [];
 
-  return Array.from({ length: daysCount }).map((_, i) => {
+  // Phase 3, Stage 2: Rank real candidates using user preferences & stable learned behavior
+  const candidates = [
+    ...cityAttractions.map(normalizeAttractionCandidate),
+    ...(options?.cityGuidePlaces || []).map(normalizeGeneratedPlaceCandidate),
+  ];
+
+  const ranked = candidates.length > 0
+    ? selectRecommendationsForTrip(
+        rankRecommendations(candidates, {
+          destination: destName,
+          tripDays: daysCount,
+          theme,
+          tripBudget: options?.tripBudget,
+          userPreferences: options?.userPreferences,
+          learnedBehavior: options?.learnedBehavior,
+        }),
+        daysCount,
+        options?.userPreferences?.tripPace
+      )
+    : [];
+
+  const rawDays: DailyItinerary[] = Array.from({ length: daysCount }).map((_, i) => {
     const dayNum = i + 1;
     const dateObj = new Date(new Date(startDate).getTime() + i * 86400000);
     const dateStr = dateObj.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 
     // Day 1: Arrival & Orientation
     if (dayNum === 1) {
-      const topAttraction = cityAttractions[0]?.name || `${destName} Skyline & City Center`;
+      const topRec = ranked[0];
+      const topAttraction = topRec?.candidate.name || `${destName} Skyline & City Center`;
       const welcomeRest = cityRestaurants[0]?.name || `${destName} Local Cuisine Bistro`;
       return {
         day: dayNum,
@@ -184,8 +202,9 @@ function buildDestinationItinerary(
           {
             time: '04:00 PM',
             name: `Sunset Exploration at ${topAttraction}`,
-            description: `Leisurely evening stroll and panoramic introductory views of ${destName}.`,
+            description: topRec?.candidate.description || `Leisurely evening stroll and panoramic introductory views of ${destName}.`,
             icon: 'activity' as const,
+            explanation: topRec?.explanation,
           },
         ],
       };
@@ -193,9 +212,11 @@ function buildDestinationItinerary(
 
     // Day 2: Iconic Landmarks & Culture
     if (dayNum === 2) {
-      const landmark = cityAttractions[1]?.name || cityAttractions[0]?.name || `${destName} Historic Heritage Quarter`;
+      const secondRec = ranked[1] || ranked[0];
+      const thirdRec = ranked[2];
+      const landmark = secondRec?.candidate.name || `${destName} Historic Heritage Quarter`;
       const lunchSpot = cityRestaurants[1]?.name || cityRestaurants[0]?.name || `${destName} Traditional Eatery`;
-      const afternoonSite = cityAttractions[2]?.name || `${destName} Cultural Museum & Arts Plaza`;
+      const afternoonSite = thirdRec?.candidate.name || `${destName} Cultural Museum & Arts Plaza`;
       return {
         day: dayNum,
         date: dateStr,
@@ -204,8 +225,9 @@ function buildDestinationItinerary(
           {
             time: '09:00 AM',
             name: `Guided Tour of ${landmark}`,
-            description: `Discover the rich history, iconic architecture, and celebrated landmarks of ${destName}.`,
+            description: secondRec?.candidate.description || `Discover the rich history, iconic architecture, and celebrated landmarks of ${destName}.`,
             icon: 'activity' as const,
+            explanation: secondRec?.explanation,
           },
           {
             time: '01:00 PM',
@@ -216,8 +238,9 @@ function buildDestinationItinerary(
           {
             time: '03:30 PM',
             name: `Afternoon Immersion at ${afternoonSite}`,
-            description: `Explore renowned galleries, historical exhibits, and vibrant heritage streets.`,
+            description: thirdRec?.candidate.description || `Explore renowned galleries, historical exhibits, and vibrant heritage streets.`,
             icon: 'activity' as const,
+            explanation: thirdRec?.explanation,
           },
         ],
       };
@@ -344,11 +367,31 @@ function buildDestinationItinerary(
       ],
     };
   });
+
+  // Phase 3, Stage 3: Optimize each day's order, breaks, and non-overlapping schedule
+  return rawDays.map((day) => {
+    const optimized = optimizeDayItinerary(day.activities, {
+      tripPace: options?.userPreferences?.tripPace,
+    });
+    return {
+      ...day,
+      activities: optimized.activities,
+      optimizationWarnings: optimized.warnings,
+      optimizationNotes: optimized.notes,
+    };
+  });
 }
 
 // --- Main Generation Logic ---
 
-export const generateDreamTrip = async (input: DreamTripInput): Promise<DreamTripResult> => {
+export const generateDreamTrip = async (
+  input: DreamTripInput,
+  options?: {
+    userPreferences?: UserPreferences | null;
+    learnedBehavior?: LearnedUserBehavior | null;
+    cityGuidePlaces?: GeneratedPlace[];
+  }
+): Promise<DreamTripResult> => {
   // Simulate API Latency
   await new Promise(resolve => setTimeout(resolve, 2000));
 
@@ -381,53 +424,9 @@ export const generateDreamTrip = async (input: DreamTripInput): Promise<DreamTri
   };
 
   const outboundInfo = formatDuration(outboundDurationTotal);
-  const returnInfo = formatDuration(returnDurationTotal);
-
-  const originCode = getAirportCode(depName);
-  const destCode = getAirportCode(destName);
-
-  const baseFlightCost = 150 + (distanceKm * 0.12); 
-  const priceVariation = Math.random() * 0.4 + 0.8;
-  const estimatedFlightCost = Math.round(baseFlightCost * priceVariation);
-  
-  const estimatedHotelCost = (150 * days) * input.travelers; 
+  const estimatedFlightCost = Math.round(150 + (distanceKm * 0.12));
+  const estimatedHotelCost = (150 * days) * input.travelers;
   const totalCost = Math.round((estimatedFlightCost * input.travelers) + estimatedHotelCost + (days * 100 * input.travelers));
-
-  const selectedAirlines = getRandomItems(AIRLINES, 4); 
-  
-  const outboundFlights: FlightOption[] = [0, 1].map((idx) => {
-    const airline = selectedAirlines[idx];
-    const depTime = generateTime(6 + idx * 3, 10 + idx * 3); 
-    return {
-      id: `out_${idx}`,
-      airline: airline.name,
-      flightNumber: `${airline.code}${Math.floor(Math.random() * 899) + 100}`,
-      departureTime: depTime,
-      arrivalTime: addDuration(depTime, outboundInfo.totalMins),
-      duration: outboundInfo.str,
-      price: Math.round(estimatedFlightCost * (1 + (idx * 0.1))),
-      logo: airline.logo,
-      origin: originCode,
-      destination: destCode
-    };
-  });
-
-  const returnFlights: FlightOption[] = [2, 3].map((idx) => {
-    const airline = selectedAirlines[idx];
-    const depTime = generateTime(10 + (idx-2) * 3, 16 + (idx-2) * 3);
-    return {
-      id: `ret_${idx}`,
-      airline: airline.name,
-      flightNumber: `${airline.code}${Math.floor(Math.random() * 899) + 100}`,
-      departureTime: depTime,
-      arrivalTime: addDuration(depTime, returnInfo.totalMins),
-      duration: returnInfo.str,
-      price: Math.round(estimatedFlightCost * (1 + ((idx-2) * 0.05))),
-      logo: airline.logo,
-      origin: destCode,
-      destination: originCode
-    };
-  });
 
   // 2. Hotel Selection
   let selectedHotel: HotelOption | null = null;
@@ -482,9 +481,10 @@ export const generateDreamTrip = async (input: DreamTripInput): Promise<DreamTri
       `Curated Culinary Journey across ${destName}`
     ],
     flights: {
-      outbound: outboundFlights,
-      return: returnFlights
+      outbound: [],
+      return: []
     },
+    flightOffers: [],
     hotel: selectedHotel,
     visa: {
       type: visaFree ? 'Visa Not Required' : 'Tourist Visa',
@@ -494,7 +494,12 @@ export const generateDreamTrip = async (input: DreamTripInput): Promise<DreamTri
         ? ['Valid Passport'] 
         : ['Valid Passport (6 months validity)', 'Proof of Accommodation', 'Return Flight Tickets', 'Bank Statement']
     },
-    itinerary: buildDestinationItinerary(destName, input.theme, days, input.startDate),
+    itinerary: buildDestinationItinerary(destName, input.theme, days, input.startDate, {
+      userPreferences: options?.userPreferences,
+      learnedBehavior: options?.learnedBehavior,
+      cityGuidePlaces: options?.cityGuidePlaces,
+      tripBudget: input.budget,
+    }),
     route: [
       {
         from: depName,

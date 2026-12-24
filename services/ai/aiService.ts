@@ -195,7 +195,7 @@ export class AIService {
   }
 
   /**
-   * Generates a 1-day trip itinerary via Supabase Edge Function with deduplication.
+   * Generates a 1-day trip itinerary via Supabase Edge Function with caching & deduplication.
    */
   public static async generateDayTripItinerary(
     city: string,
@@ -204,15 +204,24 @@ export class AIService {
     options?: AIRequestOptions
   ): Promise<{ time: string; placeName: string; activity: string }[]> {
     const placeList = Array.isArray(places) ? places.map((p: any) => p.name || p).join(', ') : String(places);
+    const cacheKey = `dayTrip:${city}:${placeList}:${language}`;
+    if (!options?.skipCache) {
+      const cached = AICache.get<{ time: string; placeName: string; activity: string }[]>(cacheKey);
+      if (cached) return cached;
+    }
+
     const fingerprint = AIDeduplicator.generateFingerprint('dayTrip', { city, placeList, language });
 
     return AIDeduplicator.execute(fingerprint, async () => {
-      return await executeWithRetry(() =>
+      const result = await executeWithRetry(() =>
         invokeEdgeFunction<{ time: string; placeName: string; activity: string }[]>('gemini-plan', {
           action: 'dayTrip',
           payload: { city, places, language, preferences: options?.preferences }
         }, options)
       , { maxRetries: 2 });
+
+      AICache.set(cacheKey, result);
+      return result;
     });
   }
 

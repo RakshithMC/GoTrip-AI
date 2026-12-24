@@ -69,19 +69,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         return;
       }
 
-      if (checkResult.serviceUnavailable) {
-        setErrorMessage('Email is not registered. Please create an account.');
-        setLoading(false);
-        return;
-      }
-
       if (checkResult.registered === false) {
         setErrorMessage('Email is not registered. Please create an account.');
         setLoading(false);
         return;
       }
 
-      // 2. Account exists (registered === true) -> proceed with signInWithPassword
+      // 2. Account exists OR check-account service is unavailable -> let Supabase Auth verify directly
       const { data, error } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
         password,

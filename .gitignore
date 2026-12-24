@@ -11,8 +11,16 @@ node_modules
 dist
 dist-ssr
 *.local
+# Environment & secrets
 .env
 .env.*
+
+# TLS certificates and private keys (NEVER commit)
+*.crt
+*.key
+*.pem
+*.p12
+*.pfx
 
 # Editor directories and files
 .vscode/*

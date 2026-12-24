@@ -38,7 +38,7 @@ export const TripExecutionSummaryModal: React.FC<TripExecutionSummaryModalProps>
 
   return (
     <div className="fixed inset-0 z-[250] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in p-0 sm:p-4">
-      <div className="bg-white dark:bg-slate-900 w-full sm:max-w-xl rounded-t-[2rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-slate-100 dark:border-slate-800 animate-slide-up max-h-[85vh] flex flex-col">
+      <div className="bg-white dark:bg-slate-900 w-full sm:max-w-xl md:max-w-2xl lg:max-w-3xl rounded-t-[2rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-slate-100 dark:border-slate-800 animate-slide-up max-h-[85vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-2.5">

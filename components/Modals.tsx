@@ -4,6 +4,14 @@ import { X, Camera, Star, AlertTriangle, User, Mail, Phone, MapPin, Save, Plus, 
 import { UserProfile, DreamTripResult, UserPreferences } from '../types';
 import { CURRENCIES, getEmergencyNumbers, LANGUAGES, getTranslation, COUNTRY_CODES } from '../services/data';
 import { v4 as uuidv4 } from 'uuid';
+import {
+  getLearnedPreferenceProfile,
+  setLearningEnabled,
+  suppressInferredCategory,
+  unsuppressInferredCategory,
+  resetLearnedPreferences,
+  LearnedPreferenceProfile,
+} from '../services/preferenceLearningService';
 
 interface ModalProps {
   isOpen: boolean;
@@ -841,6 +849,22 @@ export const PreferenceEditModal: React.FC<ModalProps & {
   const [budgetMax, setBudgetMax] = useState(50000);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [learnedProfile, setLearnedProfile] = useState<LearnedPreferenceProfile | null>(null);
+  const [isLoadingLearned, setIsLoadingLearned] = useState(false);
+  const [isResettingLearned, setIsResettingLearned] = useState(false);
+  const [learningNotice, setLearningNotice] = useState<string | null>(null);
+
+  const loadLearnedProfile = async (userId: string) => {
+    setIsLoadingLearned(true);
+    try {
+      const profile = await getLearnedPreferenceProfile(userId, preferences);
+      setLearnedProfile(profile);
+    } catch {
+      setLearnedProfile(null);
+    } finally {
+      setIsLoadingLearned(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen && preferences) {
@@ -854,8 +878,55 @@ export const PreferenceEditModal: React.FC<ModalProps & {
       setPreferredTransport(preferences.preferredTransport || 'Transit');
       setBudgetMin(preferences.budgetMin ?? 10000);
       setBudgetMax(preferences.budgetMax ?? 50000);
+      setLearningNotice(null);
+      if (preferences.userId) {
+        loadLearnedProfile(preferences.userId);
+      } else {
+        setLearnedProfile(null);
+      }
     }
   }, [isOpen, preferences]);
+
+  const handleToggleLearning = async () => {
+    if (!preferences?.userId || !learnedProfile) return;
+    const nextEnabled = !learnedProfile.enabled;
+    setLearningEnabled(preferences.userId, nextEnabled);
+    setLearnedProfile({ ...learnedProfile, enabled: nextEnabled });
+    setLearningNotice(
+      nextEnabled
+        ? 'Learned behavior enabled for future recommendations.'
+        : 'Learned behavior paused. Only explicit preferences will be used.'
+    );
+  };
+
+  const handleToggleSuppressCategory = async (category: string, isSuppressed: boolean) => {
+    if (!preferences?.userId) return;
+    if (isSuppressed) {
+      unsuppressInferredCategory(preferences.userId, category);
+      setLearningNotice(`Restored inferred signal for "${category}".`);
+    } else {
+      suppressInferredCategory(preferences.userId, category);
+      setLearningNotice(`Ignored inferred signal for "${category}".`);
+    }
+    await loadLearnedProfile(preferences.userId);
+  };
+
+  const handleResetLearned = async () => {
+    if (!preferences?.userId) return;
+    setIsResettingLearned(true);
+    setLearningNotice(null);
+    try {
+      const res = await resetLearnedPreferences(preferences.userId);
+      if (res.success) {
+        setLearningNotice('Learned signals reset. Your explicit preferences were not changed.');
+      } else {
+        setLearningNotice(res.error || 'Could not reset learned signals.');
+      }
+      await loadLearnedProfile(preferences.userId);
+    } finally {
+      setIsResettingLearned(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -912,7 +983,7 @@ export const PreferenceEditModal: React.FC<ModalProps & {
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm">
-      <div className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 animate-scale-up max-h-[90vh] overflow-y-auto no-scrollbar p-6 space-y-6">
+      <div className="bg-white dark:bg-slate-900 w-full max-w-lg md:max-w-2xl lg:max-w-3xl rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 animate-scale-up max-h-[90vh] overflow-y-auto no-scrollbar p-6 md:p-8 space-y-6">
         <div className="flex justify-between items-center border-b border-gray-100 dark:border-slate-800 pb-4">
           <h3 className="text-xl font-black text-slate-900 dark:text-white">Travel Preferences</h3>
           <button onClick={onClose} className="text-gray-400 hover:text-slate-600 dark:hover:text-white"><X size={24} /></button>
@@ -1030,6 +1101,107 @@ export const PreferenceEditModal: React.FC<ModalProps & {
               />
             </div>
           </div>
+
+          {/* Learned Preferences & Controls (Phase 3 — Stage 7) */}
+          {preferences?.userId && (
+            <div className="rounded-2xl border border-gray-200 dark:border-slate-700 bg-gray-50/80 dark:bg-slate-800/60 p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                    Learned Preferences &amp; Controls
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Observed from repeated trip feedback (3+ consistent signals). Never overwrites explicit choices above.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleLearning}
+                  disabled={!learnedProfile || isLoadingLearned}
+                  className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all disabled:opacity-50 ${
+                    learnedProfile?.enabled !== false
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : 'bg-gray-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 border-gray-200 dark:border-slate-600'
+                  }`}
+                >
+                  {learnedProfile?.enabled !== false ? 'Learning On' : 'Learning Off'}
+                </button>
+              </div>
+
+              {learningNotice && (
+                <p className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900 rounded-lg px-2.5 py-1.5">
+                  {learningNotice}
+                </p>
+              )}
+
+              {isLoadingLearned ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Loading observed signals...</p>
+              ) : learnedProfile && learnedProfile.inferredCategories.length > 0 ? (
+                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                  {learnedProfile.inferredCategories.map((item) => {
+                    const isSuppressed = learnedProfile.suppressedCategories.some(
+                      (c) => c.toLowerCase() === item.category.toLowerCase()
+                    );
+                    const badgeLabel = isSuppressed
+                      ? 'Ignored'
+                      : item.isStable
+                        ? 'Stable'
+                        : item.isContradictory
+                          ? 'Mixed'
+                          : 'Early observation';
+                    const badgeClass = isSuppressed
+                      ? 'bg-gray-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                      : item.isStable
+                        ? item.inferredPreference === 'negative'
+                          ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+                          : 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
+                        : 'bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300';
+
+                    return (
+                      <div
+                        key={item.category}
+                        className="flex items-start justify-between gap-2 rounded-xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-700 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">{item.category}</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${badgeClass}`}>
+                              {badgeLabel}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            +{item.positiveCount} / -{item.negativeCount} / {item.neutralCount} neutral — {item.evidenceSummary}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSuppressCategory(item.category, isSuppressed)}
+                          className="shrink-0 text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          {isSuppressed ? 'Restore' : 'Ignore'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  No observed preference signals yet. Record actual trip feedback to build learned insights.
+                </p>
+              )}
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={handleResetLearned}
+                  disabled={isResettingLearned || isLoadingLearned}
+                  className="text-[11px] font-bold text-red-600 dark:text-red-400 hover:underline disabled:opacity-50"
+                >
+                  {isResettingLearned ? 'Resetting...' : 'Reset Learned Data'}
+                </button>
+              </div>
+            </div>
+          )}
 
           <button
             type="submit"
