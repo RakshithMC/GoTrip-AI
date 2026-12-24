@@ -9,6 +9,7 @@ import {
   setLearningEnabled,
   suppressInferredCategory,
   unsuppressInferredCategory,
+  confirmInferredCategory,
   resetLearnedPreferences,
   LearnedPreferenceProfile,
 } from '../services/preferenceLearningService';
@@ -911,6 +912,13 @@ export const PreferenceEditModal: React.FC<ModalProps & {
     await loadLearnedProfile(preferences.userId);
   };
 
+  const handleConfirmCategory = async (category: string) => {
+    if (!preferences?.userId) return;
+    confirmInferredCategory(preferences.userId, category);
+    setLearningNotice(`Confirmed learned preference for "${category}".`);
+    await loadLearnedProfile(preferences.userId);
+  };
+
   const handleResetLearned = async () => {
     if (!preferences?.userId) return;
     setIsResettingLearned(true);
@@ -1157,6 +1165,10 @@ export const PreferenceEditModal: React.FC<ModalProps & {
                           : 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
                         : 'bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300';
 
+                    const isConfirmed = learnedProfile.confirmedCategories.some(
+                      (c) => c.toLowerCase() === item.category.toLowerCase()
+                    );
+                    const confidenceLabel = item.confidenceLevel.replace('_', ' ');
                     return (
                       <div
                         key={item.category}
@@ -1168,18 +1180,43 @@ export const PreferenceEditModal: React.FC<ModalProps & {
                             <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${badgeClass}`}>
                               {badgeLabel}
                             </span>
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 capitalize">
+                              {confidenceLabel} ({item.confidenceScore}/100)
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                              {item.scope === 'long_term' ? 'Long-term' : 'Trip-specific'}
+                            </span>
+                            {isConfirmed && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
+                                Confirmed
+                              </span>
+                            )}
                           </div>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                             +{item.positiveCount} / -{item.negativeCount} / {item.neutralCount} neutral — {item.evidenceSummary}
                           </p>
+                          <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
+                            {item.confidenceExplanation}
+                          </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSuppressCategory(item.category, isSuppressed)}
-                          className="shrink-0 text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          {isSuppressed ? 'Restore' : 'Ignore'}
-                        </button>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          {!isConfirmed && !isSuppressed && item.isStable && (
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmCategory(item.category)}
+                              className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
+                            >
+                              Confirm
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSuppressCategory(item.category, isSuppressed)}
+                            className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            {isSuppressed ? 'Restore' : 'Ignore'}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

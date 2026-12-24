@@ -1,5 +1,5 @@
 import { DestinationContext, PlannedLocation } from '../types';
-import { resolveAirportCode } from './flightService';
+import { resolveAirportCode, resolveNearestAirportByCoords } from './flightService';
 
 interface CountryEntry {
   countryName: string;
@@ -61,6 +61,36 @@ const COUNTRY_LOOKUP: Record<string, CountryEntry> = {
   br: { countryName: 'Brazil', countryCode: 'BR' },
   mexico: { countryName: 'Mexico', countryCode: 'MX' },
   mx: { countryName: 'Mexico', countryCode: 'MX' },
+  nigeria: { countryName: 'Nigeria', countryCode: 'NG' },
+  ng: { countryName: 'Nigeria', countryCode: 'NG' },
+  kenya: { countryName: 'Kenya', countryCode: 'KE' },
+  ke: { countryName: 'Kenya', countryCode: 'KE' },
+  ghana: { countryName: 'Ghana', countryCode: 'GH' },
+  gh: { countryName: 'Ghana', countryCode: 'GH' },
+  'new zealand': { countryName: 'New Zealand', countryCode: 'NZ' },
+  nz: { countryName: 'New Zealand', countryCode: 'NZ' },
+  vietnam: { countryName: 'Vietnam', countryCode: 'VN' },
+  vn: { countryName: 'Vietnam', countryCode: 'VN' },
+  philippines: { countryName: 'Philippines', countryCode: 'PH' },
+  ph: { countryName: 'Philippines', countryCode: 'PH' },
+  nepal: { countryName: 'Nepal', countryCode: 'NP' },
+  np: { countryName: 'Nepal', countryCode: 'NP' },
+  'saudi arabia': { countryName: 'Saudi Arabia', countryCode: 'SA' },
+  sa: { countryName: 'Saudi Arabia', countryCode: 'SA' },
+  qatar: { countryName: 'Qatar', countryCode: 'QA' },
+  qa: { countryName: 'Qatar', countryCode: 'QA' },
+  oman: { countryName: 'Oman', countryCode: 'OM' },
+  om: { countryName: 'Oman', countryCode: 'OM' },
+  portugal: { countryName: 'Portugal', countryCode: 'PT' },
+  pt: { countryName: 'Portugal', countryCode: 'PT' },
+  greece: { countryName: 'Greece', countryCode: 'GR' },
+  gr: { countryName: 'Greece', countryCode: 'GR' },
+  austria: { countryName: 'Austria', countryCode: 'AT' },
+  at: { countryName: 'Austria', countryCode: 'AT' },
+  ireland: { countryName: 'Ireland', countryCode: 'IE' },
+  ie: { countryName: 'Ireland', countryCode: 'IE' },
+  singapore: { countryName: 'Singapore', countryCode: 'SG' },
+  sg: { countryName: 'Singapore', countryCode: 'SG' },
 };
 
 function normalize(value: string): string {
@@ -132,10 +162,12 @@ export function buildDestinationContext(
   const cityName = location?.cityName || parts[0] || undefined;
 
   // Resolve airport code ONLY for city/airport destinations (never for country-only)
+  // Falls back to nearest major commercial airport by real coordinates so customers never need to know IATA codes
   const airportCode =
     location?.airportCode?.trim().toUpperCase() ||
     resolveAirportCode(displayName) ||
     (cityName ? resolveAirportCode(cityName) : null) ||
+    resolveNearestAirportByCoords(location?.lat, location?.lng) ||
     undefined;
 
   return {

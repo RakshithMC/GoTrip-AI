@@ -60,6 +60,10 @@ export interface PreferenceSignalRecord {
 
 export type InferredSentiment = 'positive' | 'negative' | 'mixed' | 'insufficient_data';
 
+export type ConfidenceLevel = 'very_low' | 'low' | 'moderate' | 'high' | 'very_high';
+
+export type PreferenceScope = 'long_term' | 'trip_specific';
+
 export interface InferredCategoryPreference {
   category: string;
   inferredPreference: InferredSentiment;
@@ -69,6 +73,13 @@ export interface InferredCategoryPreference {
   totalObservations: number;
   isStable: boolean;
   isContradictory: boolean;
+  /** Deterministic 0..100 confidence score based on count, consistency & recency */
+  confidenceScore: number;
+  confidenceLevel: ConfidenceLevel;
+  confidenceExplanation: string;
+  /** 'long_term' when supported across >= 2 distinct trips, otherwise 'trip_specific' */
+  scope: PreferenceScope;
+  distinctTripCount: number;
   durationLongerCount: number;
   durationShorterCount: number;
   evidenceSummary: string;
@@ -81,12 +92,14 @@ export interface LearnedPreferenceProfile {
   stablePositiveCategories: string[];
   stableNegativeCategories: string[];
   suppressedCategories: string[];
+  confirmedCategories: string[];
   updatedAt: string;
 }
 
 interface LearningControls {
   enabled: boolean;
   suppressedCategories: string[];
+  confirmedCategories: string[];
 }
 
 const recentSignalKeys = new Map<string, number>();
@@ -104,13 +117,16 @@ function readControls(userId: string): LearningControls {
           suppressedCategories: Array.isArray(parsed.suppressedCategories)
             ? parsed.suppressedCategories.map((c: unknown) => String(c))
             : [],
+          confirmedCategories: Array.isArray(parsed.confirmedCategories)
+            ? parsed.confirmedCategories.map((c: unknown) => String(c))
+            : [],
         };
       }
     }
   } catch {
     // Ignore storage read errors
   }
-  return { enabled: true, suppressedCategories: [] };
+  return { enabled: true, suppressedCategories: [], confirmedCategories: [] };
 }
 
 function writeControls(userId: string, controls: LearningControls): void {
@@ -148,6 +164,22 @@ export function unsuppressInferredCategory(userId: string, category: string): vo
   writeControls(userId, {
     ...current,
     suppressedCategories: current.suppressedCategories.filter((c) => c.toLowerCase() !== norm),
+  });
+}
+
+export function confirmInferredCategory(userId: string, category: string): void {
+  const current = readControls(userId);
+  const norm = category.trim();
+  if (!norm) return;
+  const lower = norm.toLowerCase();
+  const nextConfirmed = current.confirmedCategories.some((c) => c.toLowerCase() === lower)
+    ? current.confirmedCategories
+    : [...current.confirmedCategories, norm];
+  const nextSuppressed = current.suppressedCategories.filter((c) => c.toLowerCase() !== lower);
+  writeControls(userId, {
+    ...current,
+    confirmedCategories: nextConfirmed,
+    suppressedCategories: nextSuppressed,
   });
 }
 
@@ -240,7 +272,11 @@ export async function resetLearnedPreferences(
 ): Promise<{ success: boolean; error?: string }> {
   if (!userId) return { success: false, error: 'User is not authenticated.' };
 
-  writeControls(userId, { enabled: readControls(userId).enabled, suppressedCategories: [] });
+  writeControls(userId, {
+    enabled: readControls(userId).enabled,
+    suppressedCategories: [],
+    confirmedCategories: [],
+  });
   recentSignalKeys.clear();
 
   try {
@@ -282,6 +318,61 @@ function classifySignalPolarity(signalType: PreferenceSignalType): 'positive' | 
   }
 }
 
+function computeConfidenceScore(params: {
+  directionalTotal: number;
+  posCount: number;
+  negCount: number;
+  recentCount: number;
+  distinctTripCount: number;
+  isContradictory: boolean;
+}): { score: number; level: ConfidenceLevel; explanation: string } {
+  const { directionalTotal, posCount, negCount, recentCount, distinctTripCount, isContradictory } = params;
+  if (directionalTotal === 0) {
+    return { score: 0, level: 'very_low', explanation: 'No directional observations recorded yet.' };
+  }
+
+  // Base volume score (0..55)
+  const volumeScore =
+    directionalTotal === 1
+      ? 15
+      : directionalTotal === 2
+      ? 30
+      : directionalTotal === 3
+      ? 42
+      : directionalTotal <= 5
+      ? 50
+      : 55;
+
+  // Consistency score (0..30)
+  const majority = Math.max(posCount, negCount);
+  const consistencyRatio = majority / directionalTotal;
+  const consistencyScore = Math.round(consistencyRatio * 30);
+
+  // Recency & cross-trip score (0..15)
+  const recencyRatio = recentCount / directionalTotal;
+  const recencyBonus = Math.round(recencyRatio * 10);
+  const multiTripBonus = distinctTripCount >= 2 ? 5 : 0;
+
+  let score = Math.min(100, volumeScore + consistencyScore + recencyBonus + multiTripBonus);
+  if (isContradictory) {
+    score = Math.min(score, 40);
+  }
+
+  const level: ConfidenceLevel =
+    score >= 85
+      ? 'very_high'
+      : score >= 70
+      ? 'high'
+      : score >= 50
+      ? 'moderate'
+      : score >= 30
+      ? 'low'
+      : 'very_low';
+
+  const explanation = `Count: ${directionalTotal} directional obs (${Math.round(consistencyRatio * 100)}% consistent), ${recentCount} recent (<=60d), across ${distinctTripCount || 1} trip(s).`;
+  return { score, level, explanation };
+}
+
 /**
  * Aggregates raw preference signals into conservative, explainable inferred preferences.
  * Pure function — easy to unit test with zero network calls.
@@ -292,12 +383,14 @@ export function inferPreferencesFromSignals(
     nowMs?: number;
     enabled?: boolean;
     suppressedCategories?: string[];
+    confirmedCategories?: string[];
     explicitPreferences?: UserPreferences | null;
   }
 ): LearnedPreferenceProfile {
   const nowMs = options?.nowMs ?? Date.now();
   const enabled = options?.enabled !== false;
   const suppressedCategories = options?.suppressedCategories || [];
+  const confirmedCategories = options?.confirmedCategories || [];
   const suppressedSet = new Set(suppressedCategories.map((c) => c.toLowerCase()));
 
   const grouped = new Map<
@@ -307,10 +400,12 @@ export function inferPreferencesFromSignals(
       posCount: number;
       negCount: number;
       neutralCount: number;
+      recentDirectionalCount: number;
       posWeight: number;
       negWeight: number;
       durationLongerCount: number;
       durationShorterCount: number;
+      tripIds: Set<string>;
       lastObservedAt: string | null;
     }
   >();
@@ -319,21 +414,30 @@ export function inferPreferencesFromSignals(
     const key = (sig.category || '').trim().toLowerCase();
     if (!key) continue;
 
+    // External disruption guard: weather-related skips never count as negative evidence
+    const metaReason = String((sig.metadata as any)?.reason || '').toLowerCase();
+    const excludeFlag = Boolean((sig.metadata as any)?.excludeFromPreferenceLearning);
+    const isExternalDisruption = metaReason === 'weather' || metaReason === 'closed' || excludeFlag;
+
     if (!grouped.has(key)) {
       grouped.set(key, {
         displayCategory: sig.category.trim(),
         posCount: 0,
         negCount: 0,
         neutralCount: 0,
+        recentDirectionalCount: 0,
         posWeight: 0,
         negWeight: 0,
         durationLongerCount: 0,
         durationShorterCount: 0,
+        tripIds: new Set<string>(),
         lastObservedAt: null,
       });
     }
 
     const bucket = grouped.get(key)!;
+    if (sig.tripId) bucket.tripIds.add(sig.tripId);
+
     const sigTimeMs = new Date(sig.createdAt).getTime();
     const isRecent = !Number.isNaN(sigTimeMs) && nowMs - sigTimeMs <= RECENT_WINDOW_MS;
     const weight = isRecent ? 1.5 : 1.0;
@@ -342,13 +446,15 @@ export function inferPreferencesFromSignals(
       bucket.lastObservedAt = sig.createdAt;
     }
 
-    const polarity = classifySignalPolarity(sig.signalType);
+    const polarity = isExternalDisruption ? 'neutral' : classifySignalPolarity(sig.signalType);
     if (polarity === 'positive') {
       bucket.posCount += 1;
       bucket.posWeight += weight;
+      if (isRecent) bucket.recentDirectionalCount += 1;
     } else if (polarity === 'negative') {
       bucket.negCount += 1;
       bucket.negWeight += weight;
+      if (isRecent) bucket.recentDirectionalCount += 1;
     } else {
       bucket.neutralCount += 1;
     }
@@ -411,6 +517,17 @@ export function inferPreferencesFromSignals(
       evidenceSummary += ` ${b.displayCategory} visits frequently finish earlier than planned (${b.durationShorterCount} times).`;
     }
 
+    const distinctTripCount = b.tripIds.size;
+    const scope: PreferenceScope = distinctTripCount >= 2 ? 'long_term' : 'trip_specific';
+    const conf = computeConfidenceScore({
+      directionalTotal,
+      posCount: b.posCount,
+      negCount: b.negCount,
+      recentCount: b.recentDirectionalCount,
+      distinctTripCount,
+      isContradictory,
+    });
+
     inferredCategories.push({
       category: b.displayCategory,
       inferredPreference,
@@ -420,6 +537,11 @@ export function inferPreferencesFromSignals(
       totalObservations,
       isStable,
       isContradictory,
+      confidenceScore: conf.score,
+      confidenceLevel: conf.level,
+      confidenceExplanation: conf.explanation,
+      scope,
+      distinctTripCount,
       durationLongerCount: b.durationLongerCount,
       durationShorterCount: b.durationShorterCount,
       evidenceSummary,
@@ -442,6 +564,7 @@ export function inferPreferencesFromSignals(
     stablePositiveCategories,
     stableNegativeCategories,
     suppressedCategories,
+    confirmedCategories,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -458,6 +581,7 @@ export async function getLearnedPreferenceProfile(
       stablePositiveCategories: [],
       stableNegativeCategories: [],
       suppressedCategories: controls.suppressedCategories,
+      confirmedCategories: controls.confirmedCategories,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -465,6 +589,7 @@ export async function getLearnedPreferenceProfile(
   return inferPreferencesFromSignals(signals, {
     enabled: controls.enabled,
     suppressedCategories: controls.suppressedCategories,
+    confirmedCategories: controls.confirmedCategories,
     explicitPreferences,
   });
 }

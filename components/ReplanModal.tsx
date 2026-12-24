@@ -14,6 +14,7 @@
 import React, { useState, useCallback } from 'react';
 import { X, Loader2, AlertCircle, CheckCircle, RefreshCw, ChevronRight, Clock, DollarSign, MapPin, Sparkles, Navigation } from 'lucide-react';
 import { DISRUPTION_REASONS, DisruptionReasonId, ReplanResult, generateReplan, maybeRecordReplanFeedback, ItineraryActivity } from '../services/replanService';
+import { getReplanHistory, recordReplanChange, ReplanHistoryEntry } from '../services/replanHistoryService';
 import { LearnedUserBehavior, UserPreferences } from '../types';
 
 interface ReplanModalProps {
@@ -134,15 +135,26 @@ const ReplanModal: React.FC<ReplanModalProps> = ({
     if (userId && selectedReason) {
       maybeRecordReplanFeedback(userId, activity, selectedReason).catch(() => {});
     }
+    // Stage 2: Persist replanning history entry for undo & auditability
+    recordReplanChange({
+      userId: userId || 'anon',
+      tripId: destination,
+      dayNumber,
+      activityIndex,
+      originalActivity: activity,
+      replacementActivity: replanResult.replacement,
+      reason: replanResult.reason || selectedReason || 'other',
+      selectionSource: 'manual',
+    });
     onApply(replanResult.replacement);
     handleClose();
-  }, [replanResult, userId, selectedReason, activity, onApply, handleClose]);
+  }, [replanResult, userId, selectedReason, activity, activityIndex, dayNumber, destination, onApply, handleClose]);
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white dark:bg-slate-900 w-full sm:max-w-md rounded-t-[2rem] sm:rounded-[2rem] shadow-2xl overflow-hidden animate-slide-up">
+      <div className="bg-white dark:bg-slate-900 w-full sm:max-w-md md:max-w-xl rounded-t-[2rem] sm:rounded-[2rem] shadow-2xl overflow-hidden animate-slide-up max-h-[90vh] flex flex-col">
 
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800">
@@ -401,9 +413,78 @@ const ReplanModal: React.FC<ReplanModalProps> = ({
               {/* Preferences signal used */}
               {userPreferences && Object.keys(userPreferences.interests || {}).length > 0 && (
                 <p className="text-[10px] text-slate-400 dark:text-slate-500 text-center">
-                  ✓ Your learned preferences were used to tailor this suggestion.
+                  ✓ Your explicit and stable learned preferences were used to tailor this suggestion.
                 </p>
               )}
+
+              {/* Stage 2: Full Day Itinerary Change Preview (protects completed/pinned stops) */}
+              <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 rounded-xl p-3 space-y-2">
+                <p className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  Day {dayNumber} Itinerary Change Preview
+                </p>
+                <div className="space-y-1.5 text-[11px]">
+                  {dayActivities.map((act, idx) => {
+                    const isTarget = idx === activityIndex;
+                    const isCompleted = Boolean((act as any).actualExecution);
+                    const isPinned = Boolean((act as any).isPinned);
+                    return (
+                      <div
+                        key={idx}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg ${
+                          isTarget
+                            ? 'bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800'
+                            : 'bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800'
+                        }`}
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-bold text-indigo-600 dark:text-indigo-400 mr-1.5">
+                            {isTarget ? replanResult.replacement.time : act.time}
+                          </span>
+                          <span className={`font-semibold ${isTarget ? 'text-emerald-700 dark:text-emerald-300 font-bold' : 'text-slate-700 dark:text-slate-300'}`}>
+                            {isTarget ? replanResult.replacement.name : act.name}
+                          </span>
+                        </div>
+                        <span className="shrink-0 text-[9px] font-black uppercase tracking-wider text-slate-400">
+                          {isTarget
+                            ? 'Replacing'
+                            : isCompleted
+                            ? 'Protected'
+                            : isPinned
+                            ? 'Pinned'
+                            : 'Unchanged'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Compact Replanning History (survives refresh per user + trip) */}
+              {(() => {
+                const history: ReplanHistoryEntry[] = getReplanHistory(userId || 'anon', destination);
+                if (history.length === 0) return null;
+                return (
+                  <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 space-y-1.5">
+                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                      Recent Replanning History ({history.length})
+                    </p>
+                    {history.slice(0, 3).map((h) => (
+                      <div key={h.id} className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          {h.originalActivity.name} → <strong>{h.replacementActivity.name}</strong>
+                        </span>
+                        <span className={`shrink-0 px-1.5 py-0.5 rounded font-bold uppercase text-[9px] ${
+                          h.status === 'active'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
+                        }`}>
+                          {h.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

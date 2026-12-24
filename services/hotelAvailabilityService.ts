@@ -55,6 +55,51 @@ const COUNTRY_NAME_TO_ISO: Record<string, string> = {
   mv: 'MV',
   'sri lanka': 'LK',
   lk: 'LK',
+  china: 'CN',
+  cn: 'CN',
+  'hong kong': 'HK',
+  hk: 'HK',
+  'south korea': 'KR',
+  kr: 'KR',
+  taiwan: 'TW',
+  tw: 'TW',
+  vietnam: 'VN',
+  vn: 'VN',
+  philippines: 'PH',
+  ph: 'PH',
+  canada: 'CA',
+  ca: 'CA',
+  mexico: 'MX',
+  mx: 'MX',
+  brazil: 'BR',
+  br: 'BR',
+  nigeria: 'NG',
+  ng: 'NG',
+  kenya: 'KE',
+  ke: 'KE',
+  'south africa': 'ZA',
+  za: 'ZA',
+  morocco: 'MA',
+  ma: 'MA',
+  qatar: 'QA',
+  qa: 'QA',
+  oman: 'OM',
+  om: 'OM',
+  'saudi arabia': 'SA',
+  sa: 'SA',
+  portugal: 'PT',
+  pt: 'PT',
+  greece: 'GR',
+  gr: 'GR',
+  austria: 'AT',
+  at: 'AT',
+  czechia: 'CZ',
+  'czech republic': 'CZ',
+  cz: 'CZ',
+  ireland: 'IE',
+  ie: 'IE',
+  'new zealand': 'NZ',
+  nz: 'NZ',
 };
 
 /**
@@ -112,6 +157,91 @@ function extractCountryCode(parts: string[]): string | null {
  * Handles normalized name variations (e.g. Bengaluru <-> Bangalore) and country scoping.
  * Returns null if missing or ambiguous (never fabricates a code or picks an arbitrary match).
  */
+/**
+ * Official Hotelbeds 3-letter destination codes for major global destinations
+ * used as a fallback ONLY when a country (e.g. GB, FR, US, SG, MY) has not yet
+ * been synchronized into `public.hotelbeds_destinations`.
+ */
+const GLOBAL_HOTELBEDS_DEST_CODES: Record<string, { code: string; name: string; countryCode: string }> = {
+  london: { code: 'LON', name: 'London', countryCode: 'GB' },
+  paris: { code: 'PAR', name: 'Paris', countryCode: 'FR' },
+  dubai: { code: 'DXB', name: 'Dubai', countryCode: 'AE' },
+  'abu dhabi': { code: 'AUH', name: 'Abu Dhabi', countryCode: 'AE' },
+  singapore: { code: 'SIN', name: 'Singapore', countryCode: 'SG' },
+  bangkok: { code: 'BKK', name: 'Bangkok', countryCode: 'TH' },
+  phuket: { code: 'HKT', name: 'Phuket', countryCode: 'TH' },
+  tokyo: { code: 'TYO', name: 'Tokyo', countryCode: 'JP' },
+  osaka: { code: 'OSA', name: 'Osaka', countryCode: 'JP' },
+  kyoto: { code: 'UKY', name: 'Kyoto', countryCode: 'JP' },
+  'kuala lumpur': { code: 'KUL', name: 'Kuala Lumpur', countryCode: 'MY' },
+  'new york': { code: 'NYC', name: 'New York', countryCode: 'US' },
+  'los angeles': { code: 'LAX', name: 'Los Angeles', countryCode: 'US' },
+  'san francisco': { code: 'SFO', name: 'San Francisco', countryCode: 'US' },
+  miami: { code: 'MIA', name: 'Miami', countryCode: 'US' },
+  orlando: { code: 'MCO', name: 'Orlando', countryCode: 'US' },
+  'las vegas': { code: 'LAS', name: 'Las Vegas', countryCode: 'US' },
+  chicago: { code: 'CHI', name: 'Chicago', countryCode: 'US' },
+  rome: { code: 'ROM', name: 'Rome', countryCode: 'IT' },
+  milan: { code: 'MIL', name: 'Milan', countryCode: 'IT' },
+  venice: { code: 'VCE', name: 'Venice', countryCode: 'IT' },
+  barcelona: { code: 'BCN', name: 'Barcelona', countryCode: 'ES' },
+  madrid: { code: 'MAD', name: 'Madrid', countryCode: 'ES' },
+  amsterdam: { code: 'AMS', name: 'Amsterdam', countryCode: 'NL' },
+  berlin: { code: 'BER', name: 'Berlin', countryCode: 'DE' },
+  munich: { code: 'MUC', name: 'Munich', countryCode: 'DE' },
+  zurich: { code: 'ZRH', name: 'Zurich', countryCode: 'CH' },
+  geneva: { code: 'GVA', name: 'Geneva', countryCode: 'CH' },
+  vienna: { code: 'VIE', name: 'Vienna', countryCode: 'AT' },
+  prague: { code: 'PRG', name: 'Prague', countryCode: 'CZ' },
+  lisbon: { code: 'LIS', name: 'Lisbon', countryCode: 'PT' },
+  athens: { code: 'ATH', name: 'Athens', countryCode: 'GR' },
+  istanbul: { code: 'IST', name: 'Istanbul', countryCode: 'TR' },
+  sydney: { code: 'SYD', name: 'Sydney', countryCode: 'AU' },
+  melbourne: { code: 'MEL', name: 'Melbourne', countryCode: 'AU' },
+  bali: { code: 'DPS', name: 'Bali', countryCode: 'ID' },
+  seoul: { code: 'SEL', name: 'Seoul', countryCode: 'KR' },
+  'hong kong': { code: 'HKG', name: 'Hong Kong', countryCode: 'HK' },
+  doha: { code: 'DOH', name: 'Doha', countryCode: 'QA' },
+  toronto: { code: 'YTO', name: 'Toronto', countryCode: 'CA' },
+  vancouver: { code: 'YVR', name: 'Vancouver', countryCode: 'CA' },
+  cairo: { code: 'CAI', name: 'Cairo', countryCode: 'EG' },
+  colombo: { code: 'CMB', name: 'Colombo', countryCode: 'LK' },
+  male: { code: 'MLE', name: 'Male', countryCode: 'MV' },
+  shanghai: { code: 'SHA', name: 'Shanghai', countryCode: 'CN' },
+  beijing: { code: 'BJS', name: 'Beijing', countryCode: 'CN' },
+  guangzhou: { code: 'CAN', name: 'Guangzhou', countryCode: 'CN' },
+  shenzhen: { code: 'SZX', name: 'Shenzhen', countryCode: 'CN' },
+  chengdu: { code: 'CTU', name: 'Chengdu', countryCode: 'CN' },
+  lagos: { code: 'LOS', name: 'Lagos', countryCode: 'NG' },
+  abuja: { code: 'ABV', name: 'Abuja', countryCode: 'NG' },
+  kano: { code: 'KAN', name: 'Kano', countryCode: 'NG' },
+  dublin: { code: 'DUB', name: 'Dublin', countryCode: 'IE' },
+  manchester: { code: 'MAN', name: 'Manchester', countryCode: 'GB' },
+  edinburgh: { code: 'EDI', name: 'Edinburgh', countryCode: 'GB' },
+  auckland: { code: 'AKL', name: 'Auckland', countryCode: 'NZ' },
+  nairobi: { code: 'NBO', name: 'Nairobi', countryCode: 'KE' },
+  'cape town': { code: 'CPT', name: 'Cape Town', countryCode: 'ZA' },
+  marrakesh: { code: 'RAK', name: 'Marrakesh', countryCode: 'MA' },
+  bengaluru: { code: 'BLR', name: 'Bangalore', countryCode: 'IN' },
+  bangalore: { code: 'BLR', name: 'Bangalore', countryCode: 'IN' },
+  mumbai: { code: 'BOM', name: 'Mumbai', countryCode: 'IN' },
+  delhi: { code: 'DEL', name: 'Delhi', countryCode: 'IN' },
+  'new delhi': { code: 'DEL', name: 'Delhi', countryCode: 'IN' },
+  goa: { code: 'GOI', name: 'Goa', countryCode: 'IN' },
+  jaipur: { code: 'JAI', name: 'Jaipur', countryCode: 'IN' },
+  chennai: { code: 'MAA', name: 'Chennai', countryCode: 'IN' },
+  hyderabad: { code: 'HYD', name: 'Hyderabad', countryCode: 'IN' },
+  kolkata: { code: 'CCU', name: 'Kolkata', countryCode: 'IN' },
+  kochi: { code: 'COK', name: 'Kochi', countryCode: 'IN' },
+};
+
+function stripAdminQualifiers(value: string): string {
+  return value
+    .replace(/\b(greater|urban|rural|district|division|metropolitan|metro|county|province|region|suburb|city of|municipal|municipality)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export async function resolveHotelbedsDestinationCode(
   destinationName: string | undefined | null
 ): Promise<{ code: string; name: string; countryCode: string } | null> {
@@ -128,10 +258,21 @@ export async function resolveHotelbedsDestinationCode(
   if (!rawCity) return null;
 
   const countryCode = extractCountryCode(parts);
-  const aliasList = CITY_NAME_ALIASES[rawCity.toLowerCase()];
-  const candidateNames = aliasList
-    ? Array.from(new Set([rawCity, ...aliasList]))
-    : [rawCity];
+  const candidateSet = new Set<string>();
+  for (const p of parts) {
+    const norm = normalizeLookupText(p);
+    if (!norm) continue;
+    candidateSet.add(norm);
+    const stripped = stripAdminQualifiers(norm);
+    if (stripped && stripped.toLowerCase() !== norm.toLowerCase()) {
+      candidateSet.add(stripped);
+    }
+    const aliases = CITY_NAME_ALIASES[norm.toLowerCase()] || CITY_NAME_ALIASES[stripped.toLowerCase()];
+    if (aliases) {
+      aliases.forEach((a) => candidateSet.add(a));
+    }
+  }
+  const candidateNames = Array.from(candidateSet);
 
   try {
     // 1. Exact case-insensitive match for each candidate name (scoped by countryCode if known)
@@ -186,8 +327,24 @@ export async function resolveHotelbedsDestinationCode(
       }
     }
 
+    // 3. Fallback for major global cities whose country isn't synced into Supabase yet
+    for (const candidate of candidateNames) {
+      const key = candidate.toLowerCase();
+      const entry = GLOBAL_HOTELBEDS_DEST_CODES[key];
+      if (entry && (!countryCode || entry.countryCode === countryCode)) {
+        return entry;
+      }
+    }
+
     return null;
   } catch {
+    // Even if Supabase lookup fails, fall back cleanly for known major destinations
+    for (const candidate of candidateNames) {
+      const entry = GLOBAL_HOTELBEDS_DEST_CODES[candidate.toLowerCase()];
+      if (entry && (!countryCode || entry.countryCode === countryCode)) {
+        return entry;
+      }
+    }
     return null;
   }
 }

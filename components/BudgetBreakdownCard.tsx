@@ -31,6 +31,8 @@ interface BudgetBreakdownCardProps {
   selectedFlightOffer?: FlightOffer | null;
   selectedHotelRate?: SelectedHotelBudgetRate | null;
   estimatedHotelPerNight?: { amount: number; currency: string } | null;
+  /** Reports the single authoritative live estimated total so headers/summaries stay in sync */
+  onTotalCostChange?: (total: number, currency: string) => void;
 }
 
 export const BudgetBreakdownCard: React.FC<BudgetBreakdownCardProps> = ({
@@ -42,6 +44,7 @@ export const BudgetBreakdownCard: React.FC<BudgetBreakdownCardProps> = ({
   selectedFlightOffer,
   selectedHotelRate,
   estimatedHotelPerNight,
+  onTotalCostChange,
 }) => {
   const [fxTables, setFxTables] = useState<Record<string, ExchangeRateTable | null>>({});
   const [expanded, setExpanded] = useState<boolean>(false);
@@ -121,6 +124,13 @@ export const BudgetBreakdownCard: React.FC<BudgetBreakdownCardProps> = ({
       overrides,
     ]
   );
+
+  // Sync live calculated total back to SmartPlan header/sidebar/confirmation so numbers always match
+  useEffect(() => {
+    if (onTotalCostChange && Number.isFinite(breakdown.totalEstimatedCost)) {
+      onTotalCostChange(breakdown.totalEstimatedCost, breakdown.currency);
+    }
+  }, [breakdown.totalEstimatedCost, breakdown.currency, onTotalCostChange]);
 
   const statusMeta =
     breakdown.healthStatus === 'over_budget'

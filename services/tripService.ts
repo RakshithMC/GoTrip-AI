@@ -16,7 +16,7 @@
  */
 
 import { supabase } from './supabaseClient';
-import { DreamTripResult, DailyItinerary } from '../types';
+import { DreamTripResult, DailyItinerary, TripLifecycleStatus } from '../types';
 
 const STORAGE_KEY_PREFIX = 'gotrip_trip_meta_';
 
@@ -50,19 +50,21 @@ function getTripMeta(userId: string, tripId: string): Partial<DreamTripResult> {
 }
 
 /**
- * Saves a full trip and its daily itineraries to Supabase.
+ * Saves or updates a confirmed trip and its daily itineraries to Supabase.
  * Enforces RLS: trips.user_id = auth.uid()
+ * Lifecycle: Only explicitly confirmed plans receive status = 'confirmed'.
  */
 export async function saveTripToDatabase(
   userId: string,
-  plan: DreamTripResult
+  plan: DreamTripResult,
+  status: TripLifecycleStatus = 'confirmed'
 ): Promise<{ success: boolean; error?: string }> {
   try {
     if (!userId) {
       return { success: false, error: 'User is not authenticated' };
     }
 
-    // 1. Insert or Upsert into trips
+    // 1. Insert or Upsert into trips (stable plan.id prevents duplicate records)
     const { error: tripError } = await supabase
       .from('trips')
       .upsert({
@@ -73,7 +75,7 @@ export async function saveTripToDatabase(
         travelers: plan.travelers,
         total_estimated_cost: plan.totalEstimatedCost,
         highlights: plan.highlights || [],
-        status: 'saved',
+        status,
         updated_at: new Date().toISOString(),
       }, { onConflict: 'id' });
 
@@ -113,7 +115,10 @@ export async function saveTripToDatabase(
 }
 
 /**
- * Fetches all trips owned by the authenticated user from Supabase.
+ * Fetches confirmed trips owned by the authenticated user from Supabase.
+ * Explicitly excludes 'draft' and 'cancelled' trips so unconfirmed drafts
+ * never appear in My Plans. Keeps legacy 'saved' records visible for
+ * backward compatibility.
  * Respects RLS: auth.uid() = trips.user_id
  */
 export async function fetchUserTrips(userId: string): Promise<DreamTripResult[]> {
@@ -139,6 +144,7 @@ export async function fetchUserTrips(userId: string): Promise<DreamTripResult[]>
         )
       `)
       .eq('user_id', userId)
+      .in('status', ['confirmed', 'saved'])
       .order('created_at', { ascending: false });
 
     if (error) {
@@ -169,6 +175,7 @@ export async function fetchUserTrips(userId: string): Promise<DreamTripResult[]>
         travelers: row.travelers || 1,
         totalEstimatedCost: Number(row.total_estimated_cost) || 0,
         highlights: Array.isArray(row.highlights) ? row.highlights : [],
+        status: (row.status as TripLifecycleStatus) || 'confirmed',
         flights: meta.flights || { outbound: [], return: [] },
         hotel: meta.hotel || {
           id: 'ht_default',

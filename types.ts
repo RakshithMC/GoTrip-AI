@@ -401,6 +401,8 @@ export interface VisaRequirement {
   processingTime: string;
 }
 
+export type TripLifecycleStatus = 'draft' | 'confirmed' | 'cancelled' | 'saved';
+
 export interface DreamTripResult {
   id: string;
   destination: string;
@@ -408,6 +410,8 @@ export interface DreamTripResult {
   travelers: number;
   totalEstimatedCost: number;
   highlights: string[];
+  /** Lifecycle status: only confirmed (or legacy 'saved') plans appear in My Plans */
+  status?: TripLifecycleStatus;
   flights: {
     outbound: FlightOption[];
     return: FlightOption[];

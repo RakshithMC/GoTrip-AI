@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc --noEmit",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check:functions": "deno check supabase/functions/check-account/index.ts supabase/functions/gemini-chat/index.ts supabase/functions/gemini-plan/index.ts supabase/functions/flight-search/index.ts supabase/functions/hotelbeds-hotel-search/index.ts supabase/functions/hotelbeds-sync-destinations/index.ts supabase/functions/hotelbeds-destinations/index.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",

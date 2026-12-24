@@ -334,28 +334,42 @@ function App() {
     setNotifications(prev => prev.map(n => ({ ...n, unread: false })));
   };
 
-  const handleSavePlan = (plan: DreamTripResult) => {
-    setSavedPlans(prev => {
-        const exists = prev.find(p => p.id === plan.id);
-        if (exists) return prev.map(p => p.id === plan.id ? plan : p);
-        return [...prev, plan];
-    });
+  const handleSavePlan = async (plan: DreamTripResult): Promise<{ success: boolean; error?: string }> => {
+    const confirmedPlan: DreamTripResult = { ...plan, status: 'confirmed' };
+
     if (authUser?.id) {
-      saveTripToDatabase(authUser.id, plan).catch(err => {
-        console.warn('[App] Could not persist trip to Supabase:', err);
-      });
+      const res = await saveTripToDatabase(authUser.id, confirmedPlan, 'confirmed');
+      if (!res.success) {
+        console.warn('[App] Could not persist confirmed trip to Supabase:', res.error);
+        return { success: false, error: res.error || 'Failed to save your trip plan. Please retry.' };
+      }
     }
+
+    setSavedPlans(prev => {
+        const exists = prev.find(p => p.id === confirmedPlan.id);
+        if (exists) return prev.map(p => p.id === confirmedPlan.id ? confirmedPlan : p);
+        return [confirmedPlan, ...prev];
+    });
     navigate('my-plans');
+    return { success: true };
   };
 
+  /**
+   * Updates an ALREADY CONFIRMED plan in place (e.g. flight/execution/replan edits).
+   * NEVER adds an unconfirmed draft to savedPlans or writes it to Supabase as confirmed.
+   */
   const handleUpdatePlan = (plan: DreamTripResult) => {
-    setSavedPlans(prev => {
-        const exists = prev.find(p => p.id === plan.id);
-        if (exists) return prev.map(p => p.id === plan.id ? plan : p);
-        return [...prev, plan];
-    });
+    const isAlreadyConfirmed = savedPlans.some(p => p.id === plan.id);
+    if (!isAlreadyConfirmed) {
+      // Unconfirmed draft: keep changes only inside SmartPlan state until user clicks "Confirm and Book".
+      return;
+    }
+
+    const updatedPlan: DreamTripResult = { ...plan, status: plan.status || 'confirmed' };
+    setSavedPlans(prev => prev.map(p => p.id === updatedPlan.id ? updatedPlan : p));
+
     if (authUser?.id) {
-      saveTripToDatabase(authUser.id, plan).catch(err => {
+      saveTripToDatabase(authUser.id, updatedPlan, updatedPlan.status === 'saved' ? 'saved' : 'confirmed').catch(err => {
         console.warn('[App] Could not persist plan update to Supabase:', err);
       });
     }

@@ -27,6 +27,11 @@ import {
   searchFlights,
 } from '../services/flightService';
 import {
+  getAirportDisplayLabel,
+  getMultiAirportOptions,
+  getSuggestedCitiesForCountry,
+} from '../services/airportResolutionService';
+import {
   ExchangeRateTable,
   convertProviderAmount,
   formatExactCurrency,
@@ -233,7 +238,7 @@ export const FlightSummaryCard: React.FC<FlightSummaryCardProps> = ({
 
       if (!/^[A-Z]{3}$/.test(cleanOrigin) || !/^[A-Z]{3}$/.test(cleanDest)) {
         setError(
-          'Please enter valid 3-letter IATA airport codes (for example, BLR and JFK) to search real flights.'
+          'Please select a valid departure and destination city above to find live flights.'
         );
         setShowFilters(true);
         return;
@@ -361,38 +366,119 @@ export const FlightSummaryCard: React.FC<FlightSummaryCardProps> = ({
         </button>
       </div>
 
-      {/* Compact inline flight search controls */}
+      {/* Human-readable city picker for country-only origin/destination (e.g. Nigeria, Malaysia) */}
+      {(isCountryOnlyOrigin && !/^[A-Z]{3}$/.test(originCode)) && (
+        <div className="mb-3 p-3.5 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800 rounded-2xl space-y-2">
+          <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+            Which city in {effectiveOriginName} are you departing from?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {getSuggestedCitiesForCountry(originContext?.countryCode).map((c) => (
+              <button
+                key={c.airportCode}
+                type="button"
+                onClick={() => {
+                  setOriginCode(c.airportCode);
+                  setError(null);
+                }}
+                className="px-3 py-1.5 bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 rounded-xl text-xs font-bold text-slate-800 dark:text-white hover:bg-[#4F46E5] hover:text-white hover:border-[#4F46E5] transition-colors"
+              >
+                {c.city}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {(isCountryOnlyDest && !/^[A-Z]{3}$/.test(destCode)) && (
+        <div className="mb-3 p-3.5 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800 rounded-2xl space-y-2">
+          <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+            Which city in {effectiveDestName} would you like to fly to?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {getSuggestedCitiesForCountry(destinationContext?.countryCode).map((c) => (
+              <button
+                key={c.airportCode}
+                type="button"
+                onClick={() => {
+                  setDestCode(c.airportCode);
+                  setError(null);
+                }}
+                className="px-3 py-1.5 bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 rounded-xl text-xs font-bold text-slate-800 dark:text-white hover:bg-[#4F46E5] hover:text-white hover:border-[#4F46E5] transition-colors"
+              >
+                {c.city}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Compact inline flight search controls (human-readable airport names) */}
       {showFilters && (
         <form
           onSubmit={handleManualSearch}
           className="mb-4 p-3 bg-slate-50 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5"
         >
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
             <div>
               <label className="block text-[9px] font-black text-gray-400 uppercase mb-1">
-                Origin (IATA)
+                Departure Airport
               </label>
-              <input
-                type="text"
-                maxLength={3}
-                value={originCode}
-                onChange={(e) => setOriginCode(e.target.value.toUpperCase())}
-                placeholder="BLR"
-                className="w-full px-2.5 py-1.5 text-xs font-black uppercase bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white"
-              />
+              {getMultiAirportOptions(effectiveOriginName).length > 1 ? (
+                <select
+                  value={originCode}
+                  onChange={(e) => setOriginCode(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white"
+                >
+                  {getMultiAirportOptions(effectiveOriginName).map((opt) => (
+                    <option key={opt.iataCode} value={opt.iataCode}>
+                      {opt.airportName} ({opt.iataCode})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={originCode ? getAirportDisplayLabel(originCode) : ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const resolved = resolveAirportCode(val);
+                    setOriginCode(resolved || val.toUpperCase().slice(0, 3));
+                  }}
+                  placeholder={effectiveOriginName || 'Departure city'}
+                  className="w-full px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white"
+                />
+              )}
             </div>
             <div>
               <label className="block text-[9px] font-black text-gray-400 uppercase mb-1">
-                Dest (IATA)
+                Destination Airport
               </label>
-              <input
-                type="text"
-                maxLength={3}
-                value={destCode}
-                onChange={(e) => setDestCode(e.target.value.toUpperCase())}
-                placeholder="JFK"
-                className="w-full px-2.5 py-1.5 text-xs font-black uppercase bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white"
-              />
+              {getMultiAirportOptions(effectiveDestName).length > 1 ? (
+                <select
+                  value={destCode}
+                  onChange={(e) => setDestCode(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white"
+                >
+                  {getMultiAirportOptions(effectiveDestName).map((opt) => (
+                    <option key={opt.iataCode} value={opt.iataCode}>
+                      {opt.airportName} ({opt.iataCode})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={destCode ? getAirportDisplayLabel(destCode) : ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const resolved = resolveAirportCode(val);
+                    setDestCode(resolved || val.toUpperCase().slice(0, 3));
+                  }}
+                  placeholder={effectiveDestName || 'Destination city'}
+                  className="w-full px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white"
+                />
+              )}
             </div>
             <div>
               <label className="block text-[9px] font-black text-gray-400 uppercase mb-1">
@@ -524,30 +610,14 @@ export const FlightSummaryCard: React.FC<FlightSummaryCardProps> = ({
         <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-700 text-center space-y-2">
           <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
             {isCountryOnlyOrigin && !/^[A-Z]{3}$/.test(originCode)
-              ? `"${effectiveOriginName}" is a country. Please enter your departure airport IATA code${
-                  originContext?.countryCode === 'US'
-                    ? ' (e.g., JFK, LAX, SFO)'
-                    : originContext?.countryCode === 'IN'
-                    ? ' (e.g., BLR, DEL, BOM)'
-                    : originContext?.countryCode === 'AE'
-                    ? ' (e.g., DXB, AUH)'
-                    : ''
-                } — or select a specific departure city in the AI Planner.`
+              ? `Select a departure city in ${effectiveOriginName} above to find live flights.`
               : isCountryOnlyDest && !/^[A-Z]{3}$/.test(destCode)
-              ? `"${effectiveDestName}" is a country. Please enter a specific city or airport IATA code${
-                  destinationContext?.countryCode === 'US'
-                    ? ' (e.g., JFK, LAX, SFO)'
-                    : destinationContext?.countryCode === 'IN'
-                    ? ' (e.g., BLR, DEL, BOM)'
-                    : destinationContext?.countryCode === 'AE'
-                    ? ' (e.g., DXB, AUH)'
-                    : ''
-                } — we do not pick an arbitrary airport.`
+              ? `Select a destination city in ${effectiveDestName} above to find live flights.`
               : !/^[A-Z]{3}$/.test(originCode)
-              ? 'Please enter your departure airport IATA code — or select a departure city in the AI Planner.'
+              ? 'Choose your departure city to automatically match the nearest airport.'
               : !/^[A-Z]{3}$/.test(destCode)
-              ? 'Please enter your destination airport IATA code.'
-              : 'Enter 3-letter airport IATA codes to load live test offers from Duffel.'}
+              ? 'Choose your destination city to automatically match the nearest airport.'
+              : 'Click Search Flights to load live offers from Duffel.'}
           </p>
           <button
             type="button"
@@ -571,10 +641,10 @@ export const FlightSummaryCard: React.FC<FlightSummaryCardProps> = ({
 
       {/* Real Duffel offers list */}
       {!loading && !error && offers.length > 0 && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between text-[11px] font-bold text-gray-400 px-1">
+        <div className="space-y-5">
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 dark:text-slate-400 px-1">
             <span>
-              Showing {offers.length} flight offer{offers.length === 1 ? '' : 's'}
+              Showing {offers.length} separate flight offer{offers.length === 1 ? '' : 's'}
             </span>
             {selectedOfferId && (
               <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
@@ -583,7 +653,7 @@ export const FlightSummaryCard: React.FC<FlightSummaryCardProps> = ({
             )}
           </div>
 
-          {offers.map((offer) => {
+          {offers.map((offer, offerIdx) => {
             const expired = isOfferExpired(offer);
             const isSelected = offer.id === selectedOfferId;
             const isExpanded = expandedOfferId === offer.id;
@@ -591,12 +661,33 @@ export const FlightSummaryCard: React.FC<FlightSummaryCardProps> = ({
             return (
               <div
                 key={offer.id}
-                className={`p-4 bg-slate-50 dark:bg-slate-900 rounded-[1.5rem] border transition-all relative overflow-hidden ${
+                className={`bg-white dark:bg-slate-900 rounded-2xl border-2 transition-all relative overflow-hidden shadow-sm hover:shadow-md ${
                   isSelected
                     ? 'border-[#4F46E5] ring-2 ring-indigo-500/20'
-                    : 'border-slate-100 dark:border-slate-800'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-700'
                 } ${expired ? 'opacity-65' : ''}`}
               >
+                {/* Distinct per-flight option strip */}
+                <div
+                  className={`px-4 py-1.5 flex items-center justify-between text-[10px] font-black uppercase tracking-wider border-b ${
+                    isSelected
+                      ? 'bg-[#EEF2FF] dark:bg-indigo-950/60 text-[#4F46E5] dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                      : 'bg-slate-100/90 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200/80 dark:border-slate-700'
+                  }`}
+                >
+                  <span>Flight Option {offerIdx + 1}</span>
+                  {isSelected ? (
+                    <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 size={11} /> Selected
+                    </span>
+                  ) : (
+                    <span className="text-slate-400 dark:text-slate-500 font-bold normal-case">
+                      {offer.airlineName}
+                    </span>
+                  )}
+                </div>
+
+                <div className="p-4 md:p-5">
                 {/* Offer header */}
                 <div className="flex flex-wrap justify-between items-start gap-2 mb-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -814,6 +905,7 @@ export const FlightSummaryCard: React.FC<FlightSummaryCardProps> = ({
                     </p>
                   </div>
                 )}
+                </div>
               </div>
             );
           })}

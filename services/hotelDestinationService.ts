@@ -58,6 +58,21 @@ export const HOTEL_COUNTRY_OPTIONS: HotelCountryOption[] = [
   { code: 'EG', name: 'Egypt' },
   { code: 'MV', name: 'Maldives' },
   { code: 'LK', name: 'Sri Lanka' },
+  { code: 'CN', name: 'China' },
+  { code: 'NG', name: 'Nigeria' },
+  { code: 'CA', name: 'Canada' },
+  { code: 'KR', name: 'South Korea' },
+  { code: 'HK', name: 'Hong Kong' },
+  { code: 'VN', name: 'Vietnam' },
+  { code: 'PH', name: 'Philippines' },
+  { code: 'QA', name: 'Qatar' },
+  { code: 'PT', name: 'Portugal' },
+  { code: 'GR', name: 'Greece' },
+  { code: 'AT', name: 'Austria' },
+  { code: 'IE', name: 'Ireland' },
+  { code: 'NZ', name: 'New Zealand' },
+  { code: 'ZA', name: 'South Africa' },
+  { code: 'KE', name: 'Kenya' },
 ];
 
 const STATIC_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours frontend session cache

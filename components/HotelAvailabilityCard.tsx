@@ -31,6 +31,7 @@ import {
   searchHotelAvailability,
   verifyHotelRate,
 } from '../services/hotelAvailabilityService';
+import { triggerDestinationSync } from '../services/hotelDestinationService';
 import {
   ExchangeRateTable,
   convertProviderAmount,
@@ -45,6 +46,7 @@ import {
   recommendHotels,
 } from '../services/hotelRecommendationService';
 import { buildHotelRecommendationExplanation } from '../services/explanationService';
+import { getSuggestedCitiesForCountry } from '../services/airportResolutionService';
 import { ExplanationModal } from './ExplanationModal';
 
 interface HotelAvailabilityCardProps {
@@ -175,6 +177,8 @@ export const HotelAvailabilityCard: React.FC<HotelAvailabilityCardProps> = ({
 
   const lastAutoSearchKeyRef = useRef<string | null>(null);
   const searchRequestIdRef = useRef<number>(0);
+  const syncedCountriesAttemptedRef = useRef<Set<string>>(new Set());
+  const [isSyncingCountry, setIsSyncingCountry] = useState<boolean>(false);
 
   useEffect(() => {
     if (checkInDate) setCheckIn(checkInDate);
@@ -236,7 +240,30 @@ export const HotelAvailabilityCard: React.FC<HotelAvailabilityCardProps> = ({
         : effectiveDestName;
 
     (async () => {
-      const resolved = await resolveHotelbedsDestinationCode(lookupQuery);
+      let resolved = await resolveHotelbedsDestinationCode(lookupQuery);
+      if (cancelled) return;
+
+      // One-shot on-demand country sync when destination isn't in local DB yet
+      const isoCountry = destinationContext?.countryCode?.trim().toUpperCase();
+      if (
+        !resolved &&
+        isoCountry &&
+        /^[A-Z]{2}$/.test(isoCountry) &&
+        !syncedCountriesAttemptedRef.current.has(isoCountry)
+      ) {
+        syncedCountriesAttemptedRef.current.add(isoCountry);
+        setIsSyncingCountry(true);
+        try {
+          await triggerDestinationSync({ countryCode: isoCountry });
+          if (cancelled) return;
+          resolved = await resolveHotelbedsDestinationCode(lookupQuery);
+        } catch {
+          // Graceful fallback: leave resolved null and show user-friendly message
+        } finally {
+          if (!cancelled) setIsSyncingCountry(false);
+        }
+      }
+
       if (cancelled) return;
       if (resolved) {
         setDestCode(resolved.code);
@@ -572,7 +599,11 @@ export const HotelAvailabilityCard: React.FC<HotelAvailabilityCardProps> = ({
               </div>
               <p className="text-[11px] font-medium text-gray-500 dark:text-gray-400">
                 {departureCity ? `Departing from ${departureCity} • ` : ''}
-                {destCode ? `Destination code: ${destCode}` : 'Enter or confirm a Hotelbeds destination code'}
+                {isSyncingCountry
+                  ? `Preparing hotel destinations for ${effectiveDestName}...`
+                  : destCode
+                  ? `Searching live hotels in ${resolvedLabel || effectiveDestName}`
+                  : `Preparing hotel availability for ${effectiveDestName || 'this destination'}`}
               </p>
             </div>
           </div>
@@ -626,6 +657,32 @@ export const HotelAvailabilityCard: React.FC<HotelAvailabilityCardProps> = ({
           </span>
         </div>
 
+        {/* Friendly city selector for country-only destinations (e.g. Nigeria) */}
+        {isCountryOnlyDest && !destCode && (
+          <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800 rounded-xl space-y-2">
+            <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+              Select a city in {effectiveDestName} to find available hotels:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {getSuggestedCitiesForCountry(destinationContext?.countryCode).map((c) => (
+                <button
+                  key={c.airportCode}
+                  type="button"
+                  onClick={() => {
+                    const code = c.hotelDestinationCode || c.airportCode;
+                    setDestCode(code);
+                    setResolvedLabel(`${c.city}, ${c.countryCode}`);
+                    setError(null);
+                  }}
+                  className="px-3 py-1.5 bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 rounded-xl text-xs font-bold text-slate-800 dark:text-white hover:bg-[#4F46E5] hover:text-white hover:border-[#4F46E5] transition-colors"
+                >
+                  {c.city}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Editable search form */}
         {showFilters && (
           <form
@@ -635,14 +692,14 @@ export const HotelAvailabilityCard: React.FC<HotelAvailabilityCardProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div>
                 <label className="block text-[9px] font-black text-gray-400 uppercase mb-1">
-                  Dest Code
+                  Destination
                 </label>
                 <input
                   type="text"
-                  value={destCode}
-                  onChange={(e) => setDestCode(e.target.value.toUpperCase())}
-                  placeholder="e.g. DXB, BLR"
-                  className="w-full px-2.5 py-1.5 text-xs font-black uppercase bg-slate-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white"
+                  value={resolvedLabel || effectiveDestName || destCode}
+                  readOnly
+                  placeholder="Auto-resolved from trip"
+                  className="w-full px-2.5 py-1.5 text-xs font-bold bg-slate-100 dark:bg-slate-900 border border-gray-200 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200"
                 />
               </div>
               <div>
@@ -782,11 +839,13 @@ export const HotelAvailabilityCard: React.FC<HotelAvailabilityCardProps> = ({
         <div className="p-6 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 text-center space-y-2.5">
           <Hotel size={28} className="mx-auto text-indigo-400" />
           <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
-            {isCountryOnlyDest && !destCode
-              ? `"${effectiveDestName}" is a country. Please enter a specific city's Hotelbeds destination code to search hotels — we do not pick an arbitrary city.`
+            {isSyncingCountry
+              ? `Preparing hotel availability for ${effectiveDestName}. Please wait a moment...`
+              : isCountryOnlyDest && !destCode
+              ? `Which city in ${effectiveDestName} would you like to stay in? Choose one above.`
               : !destCode
-              ? `No synchronized Hotelbeds destination code matched "${effectiveDestName}". Enter one manually to search live availability.`
-              : 'Enter check-in and check-out dates to check live Hotelbeds availability.'}
+              ? `Hotel availability is not currently available for "${effectiveDestName}". Try choosing a major nearby city or retry.`
+              : 'Select check-in and check-out dates to check live hotel availability.'}
           </p>
           <button
             type="button"

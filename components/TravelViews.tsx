@@ -7,6 +7,7 @@ import { Attraction, UserProfile, Notification, DreamTripResult, UserPreferences
 import { HotelDestinationSearch } from './HotelDestinationSearch';
 import { SettingsModal } from './Modals';
 import { TripExecutionSummaryModal } from './TripExecutionSummaryModal';
+import { PostTripAnalyticsView } from './PostTripAnalyticsView';
 import { supabase } from '../services/supabaseClient';
 import { recordPreferenceFeedback } from '../services/preferenceService';
 import { ExplanationModal } from './ExplanationModal';
@@ -857,6 +858,7 @@ export const RestaurantDetailView: React.FC<ViewProps & { id: string }> = ({ nav
 export const MyPlansView: React.FC<ViewProps & { plans: DreamTripResult[]; onViewPlan: (plan: DreamTripResult) => void; onOpenPlanner: () => void }> = ({ navigate, userProfile, plans, onViewPlan, onOpenPlanner }) => {
   const t = (key: string) => getTranslation(userProfile.language, key);
   const [summaryTrip, setSummaryTrip] = useState<DreamTripResult | null>(null);
+  const [showAnalytics, setShowAnalytics] = useState(false);
   
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900 pb-24 font-sans">
@@ -866,10 +868,29 @@ export const MyPlansView: React.FC<ViewProps & { plans: DreamTripResult[]; onVie
             <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tight">{t('my_plans_title')}</h1>
             <p className="text-gray-500 dark:text-gray-400 mt-1 text-sm font-medium">Review your saved itineraries, estimated costs, and execution tracking.</p>
           </div>
-          <button onClick={onOpenPlanner} className="self-start sm:self-auto bg-blue-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold hover:bg-blue-700 transition-colors shadow-md shadow-blue-500/20 flex items-center gap-2 shrink-0">
-            <Sparkles size={16} /> New Trip Plan
-          </button>
+          <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowAnalytics((v) => !v)}
+              className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
+                showAnalytics
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+              }`}
+            >
+              <Sparkles size={15} /> {showAnalytics ? 'Hide Analytics' : 'Travel Analytics'}
+            </button>
+            <button onClick={onOpenPlanner} className="bg-blue-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold hover:bg-blue-700 transition-colors shadow-md shadow-blue-500/20 flex items-center gap-2">
+              <Sparkles size={16} /> New Trip Plan
+            </button>
+          </div>
         </div>
+
+        {showAnalytics && (
+          <div className="mb-8">
+            <PostTripAnalyticsView trips={plans} currency={userProfile.currency} />
+          </div>
+        )}
         
         {plans.length === 0 ? (
           <div className="text-center py-20 bg-white dark:bg-slate-800 rounded-[2.5rem] border border-gray-100 dark:border-slate-700 shadow-sm">

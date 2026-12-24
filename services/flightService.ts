@@ -83,6 +83,8 @@ const CITY_TO_IATA: Record<string, string> = {
   'rio de janeiro': 'GIG',
   'sao paulo': 'GRU',
   'mexico city': 'MEX',
+  cancun: 'CUN',
+  guadalajara: 'GDL',
   bali: 'DPS',
   denpasar: 'DPS',
   kuala: 'KUL',
@@ -153,8 +155,184 @@ const searchCache = new Map<string, CacheEntry>();
 const inFlightRequests = new Map<string, Promise<FlightSearchResponse>>();
 
 /**
+ * Real-world coordinates of major commercial airports used as a nearest-airport
+ * fallback when a user selects a smaller city, town, suburb, or region whose
+ * exact name is not in CITY_TO_IATA. Never fabricates IATA codes.
+ */
+const MAJOR_AIRPORTS_COORDS: Array<{ code: string; lat: number; lng: number }> = [
+  // India
+  { code: 'BLR', lat: 13.1986, lng: 77.7066 },
+  { code: 'BOM', lat: 19.0896, lng: 72.8656 },
+  { code: 'DEL', lat: 28.5562, lng: 77.1000 },
+  { code: 'HYD', lat: 17.2403, lng: 78.4294 },
+  { code: 'MAA', lat: 12.9941, lng: 80.1709 },
+  { code: 'CCU', lat: 22.6547, lng: 88.4467 },
+  { code: 'COK', lat: 10.1520, lng: 76.4019 },
+  { code: 'GOI', lat: 15.3808, lng: 73.8314 },
+  { code: 'PNQ', lat: 18.5821, lng: 73.9197 },
+  { code: 'AMD', lat: 23.0772, lng: 72.6347 },
+  { code: 'JAI', lat: 26.8242, lng: 75.8122 },
+  { code: 'MYQ', lat: 12.2300, lng: 76.6556 },
+  { code: 'IXE', lat: 12.9613, lng: 74.8901 },
+  { code: 'CJB', lat: 11.0300, lng: 77.0434 },
+  { code: 'IXM', lat: 9.8345, lng: 78.0934 },
+  { code: 'TRV', lat: 8.4821, lng: 76.9201 },
+  { code: 'CCJ', lat: 11.1368, lng: 75.9553 },
+  { code: 'CNN', lat: 11.9186, lng: 75.5472 },
+  { code: 'TRZ', lat: 10.7654, lng: 78.7097 },
+  { code: 'LKO', lat: 26.7606, lng: 80.8893 },
+  { code: 'VNS', lat: 25.4524, lng: 82.8593 },
+  { code: 'ATQ', lat: 31.7096, lng: 74.7973 },
+  { code: 'IXC', lat: 30.6735, lng: 76.7885 },
+  { code: 'SXR', lat: 33.9871, lng: 74.7743 },
+  { code: 'IXL', lat: 34.1359, lng: 77.5465 },
+  { code: 'DED', lat: 30.1897, lng: 78.1803 },
+  { code: 'IDR', lat: 22.7218, lng: 75.8011 },
+  { code: 'BHO', lat: 23.2875, lng: 77.3374 },
+  { code: 'NAG', lat: 21.0922, lng: 79.0472 },
+  { code: 'STV', lat: 21.1141, lng: 72.7418 },
+  { code: 'BDQ', lat: 22.3362, lng: 73.2263 },
+  { code: 'UDR', lat: 24.6177, lng: 73.8961 },
+  { code: 'JDH', lat: 26.2511, lng: 73.0489 },
+  { code: 'PAT', lat: 25.5913, lng: 85.0880 },
+  { code: 'IXR', lat: 23.3143, lng: 85.3217 },
+  { code: 'BBI', lat: 20.2444, lng: 85.8178 },
+  { code: 'GAU', lat: 26.1061, lng: 91.5859 },
+  { code: 'VTZ', lat: 17.7212, lng: 83.2245 },
+  { code: 'VGA', lat: 16.5304, lng: 80.7968 },
+  { code: 'TIR', lat: 13.6325, lng: 79.5433 },
+  { code: 'HBX', lat: 15.3617, lng: 75.0849 },
+  { code: 'IXG', lat: 15.8593, lng: 74.6183 },
+  { code: 'IXB', lat: 26.6812, lng: 88.3286 },
+  { code: 'IXZ', lat: 11.6412, lng: 92.7297 },
+  // UAE & Middle East
+  { code: 'DXB', lat: 25.2532, lng: 55.3657 },
+  { code: 'AUH', lat: 24.4330, lng: 54.6511 },
+  { code: 'SHJ', lat: 25.3286, lng: 55.5172 },
+  { code: 'DOH', lat: 25.2731, lng: 51.6081 },
+  { code: 'MCT', lat: 23.5933, lng: 58.2844 },
+  { code: 'RUH', lat: 24.9576, lng: 46.6988 },
+  { code: 'JED', lat: 21.6796, lng: 39.1565 },
+  // UK & Europe
+  { code: 'LHR', lat: 51.4700, lng: -0.4543 },
+  { code: 'MAN', lat: 53.3537, lng: -2.2750 },
+  { code: 'EDI', lat: 55.9508, lng: -3.3615 },
+  { code: 'DUB', lat: 53.4213, lng: -6.2701 },
+  { code: 'CDG', lat: 49.0097, lng: 2.5479 },
+  { code: 'AMS', lat: 52.3105, lng: 4.7683 },
+  { code: 'FRA', lat: 50.0379, lng: 8.5622 },
+  { code: 'MUC', lat: 48.3537, lng: 11.7750 },
+  { code: 'BER', lat: 52.3667, lng: 13.5033 },
+  { code: 'ZRH', lat: 47.4647, lng: 8.5492 },
+  { code: 'GVA', lat: 46.2381, lng: 6.1089 },
+  { code: 'VIE', lat: 48.1103, lng: 16.5697 },
+  { code: 'FCO', lat: 41.8003, lng: 12.2389 },
+  { code: 'MXP', lat: 45.6301, lng: 8.7255 },
+  { code: 'VCE', lat: 45.5053, lng: 12.3519 },
+  { code: 'MAD', lat: 40.4983, lng: -3.5676 },
+  { code: 'BCN', lat: 41.2974, lng: 2.0833 },
+  { code: 'LIS', lat: 38.7742, lng: -9.1342 },
+  { code: 'PRG', lat: 50.1008, lng: 14.2600 },
+  { code: 'ATH', lat: 37.9364, lng: 23.9445 },
+  { code: 'IST', lat: 41.2753, lng: 28.7519 },
+  { code: 'CPH', lat: 55.6180, lng: 12.6508 },
+  { code: 'ARN', lat: 59.6519, lng: 17.9186 },
+  { code: 'OSL', lat: 60.1939, lng: 11.1004 },
+  { code: 'HEL', lat: 60.3172, lng: 24.9633 },
+  // Asia-Pacific
+  { code: 'SIN', lat: 1.3644, lng: 103.9915 },
+  { code: 'KUL', lat: 2.7456, lng: 101.7099 },
+  { code: 'BKK', lat: 13.6900, lng: 100.7501 },
+  { code: 'HKT', lat: 8.1132, lng: 98.3169 },
+  { code: 'DPS', lat: -8.7482, lng: 115.1672 },
+  { code: 'CGK', lat: -6.1256, lng: 106.6559 },
+  { code: 'HND', lat: 35.5494, lng: 139.7798 },
+  { code: 'KIX', lat: 34.4347, lng: 135.2440 },
+  { code: 'ICN', lat: 37.4602, lng: 126.4407 },
+  { code: 'HKG', lat: 22.3080, lng: 113.9185 },
+  { code: 'PEK', lat: 40.0799, lng: 116.6031 },
+  { code: 'PVG', lat: 31.1443, lng: 121.8083 },
+  { code: 'CMB', lat: 7.1808, lng: 79.8841 },
+  { code: 'MLE', lat: 4.1918, lng: 73.5291 },
+  { code: 'KTM', lat: 27.6966, lng: 85.3591 },
+  { code: 'SYD', lat: -33.9399, lng: 151.1753 },
+  { code: 'MEL', lat: -37.6690, lng: 144.8410 },
+  { code: 'AKL', lat: -37.0082, lng: 174.7850 },
+  // North America
+  { code: 'JFK', lat: 40.6413, lng: -73.7781 },
+  { code: 'LAX', lat: 33.9416, lng: -118.4085 },
+  { code: 'SFO', lat: 37.6213, lng: -122.3790 },
+  { code: 'ORD', lat: 41.9742, lng: -87.9073 },
+  { code: 'MIA', lat: 25.7959, lng: -80.2870 },
+  { code: 'MCO', lat: 28.4312, lng: -81.3081 },
+  { code: 'LAS', lat: 36.0840, lng: -115.1537 },
+  { code: 'SEA', lat: 47.4502, lng: -122.3088 },
+  { code: 'BOS', lat: 42.3656, lng: -71.0096 },
+  { code: 'IAD', lat: 38.9531, lng: -77.4565 },
+  { code: 'DFW', lat: 32.8998, lng: -97.0403 },
+  { code: 'ATL', lat: 33.6407, lng: -84.4277 },
+  { code: 'DEN', lat: 39.8561, lng: -104.6737 },
+  { code: 'YYZ', lat: 43.6777, lng: -79.6248 },
+  { code: 'YVR', lat: 49.1967, lng: -123.1815 },
+  // Africa & South America
+  { code: 'CAI', lat: 30.1219, lng: 31.4056 },
+  { code: 'CPT', lat: -33.9715, lng: 18.6021 },
+  { code: 'JNB', lat: -26.1367, lng: 28.2411 },
+  { code: 'NBO', lat: -1.3192, lng: 36.9278 },
+  { code: 'GIG', lat: -22.8099, lng: -43.2506 },
+  { code: 'GRU', lat: -23.4356, lng: -46.4731 },
+  { code: 'MEX', lat: 19.4361, lng: -99.0719 },
+];
+
+function airportHaversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/**
+ * Finds the nearest major commercial airport IATA code from real geographic coordinates.
+ * Used as an automatic fallback when a customer enters a town, suburb, district, or
+ * region name that isn't directly listed in CITY_TO_IATA.
+ */
+export function resolveNearestAirportByCoords(
+  lat: number | undefined | null,
+  lng: number | undefined | null,
+  maxDistanceKm = 500
+): string | null {
+  if (
+    typeof lat !== 'number' ||
+    typeof lng !== 'number' ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    (lat === 0 && lng === 0)
+  ) {
+    return null;
+  }
+
+  let bestCode: string | null = null;
+  let bestDist = Infinity;
+
+  for (const airport of MAJOR_AIRPORTS_COORDS) {
+    const dist = airportHaversineKm(lat, lng, airport.lat, airport.lng);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestCode = airport.code;
+    }
+  }
+
+  return bestCode && bestDist <= maxDistanceKm ? bestCode : null;
+}
+
+/**
  * Resolves a city/location string (or direct 3-letter IATA code) to a valid uppercase IATA code.
- * Returns null if no reliable IATA code can be determined (never fabricates "XXX").
+ * Checks all comma-separated segments and stripped administrative names (e.g. "Greater London",
+ * "Bangalore Urban"). Returns null if no reliable IATA code can be determined.
  */
 export function resolveAirportCode(locationName: string | undefined | null): string | null {
   if (!locationName) return null;
@@ -176,16 +354,36 @@ export function resolveAirportCode(locationName: string | undefined | null): str
     return trimmed.toUpperCase();
   }
 
-  // 3. Match city name before first comma against lookup table
-  const primaryPart = trimmed.split(',')[0].trim().toLowerCase();
-  if (CITY_TO_IATA[primaryPart]) {
-    return CITY_TO_IATA[primaryPart];
+  // 3. Match every comma-separated segment (exact and with admin qualifiers stripped)
+  const parts = trimmed
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const part of parts) {
+    if (CITY_TO_IATA[part]) {
+      return CITY_TO_IATA[part];
+    }
+    const cleaned = part
+      .replace(/\b(greater|urban|rural|district|division|metropolitan|metro|county|province|region|suburb|city of|municipal|municipality)\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned && CITY_TO_IATA[cleaned]) {
+      return CITY_TO_IATA[cleaned];
+    }
   }
 
   // 4. Substring match on known cities
   const keys = Object.keys(CITY_TO_IATA);
+  for (const part of parts) {
+    for (const key of keys) {
+      if (part.includes(key)) {
+        return CITY_TO_IATA[key];
+      }
+    }
+  }
   for (const key of keys) {
-    if (primaryPart.includes(key) || trimmed.toLowerCase().includes(key)) {
+    if (lower.includes(key)) {
       return CITY_TO_IATA[key];
     }
   }

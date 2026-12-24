@@ -14,21 +14,27 @@ import {
 export const HotelbedsSyncPanel: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [activeCountry, setActiveCountry] = useState<'IN' | 'AE' | null>(null);
+  const [activeTarget, setActiveTarget] = useState<'ALL' | 'IN' | 'AE' | null>(null);
   const [result, setResult] = useState<HotelDestinationSyncResult | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const runSync = async (countryCode: 'IN' | 'AE', startFrom?: number) => {
+  const runSync = async (target: 'ALL' | 'IN' | 'AE', startFrom?: number) => {
     if (loading) return;
     setLoading(true);
-    setActiveCountry(countryCode);
+    setActiveTarget(target);
     setErrorMessage(null);
     setResult(null);
 
     try {
-      const response = await triggerDestinationSync(
-        startFrom ? { countryCode, startFrom } : { countryCode }
-      );
+      const payload =
+        target === 'ALL'
+          ? startFrom
+            ? { startFrom }
+            : {}
+          : startFrom
+          ? { countryCode: target, startFrom }
+          : { countryCode: target };
+      const response = await triggerDestinationSync(payload);
       setResult(response);
     } catch (err: any) {
       setErrorMessage(err?.message || 'Destination sync failed.');
@@ -72,14 +78,28 @@ export const HotelbedsSyncPanel: React.FC = () => {
           </div>
 
           <div className="p-4 space-y-3">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => runSync('ALL')}
+              className="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors shadow-sm"
+            >
+              {loading && activeTarget === 'ALL' ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <RefreshCw size={13} />
+              )}
+              <span>Sync All Countries (Global)</span>
+            </button>
+
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 disabled={loading}
                 onClick={() => runSync('IN')}
-                className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
+                className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
               >
-                {loading && activeCountry === 'IN' ? (
+                {loading && activeTarget === 'IN' ? (
                   <Loader2 size={13} className="animate-spin" />
                 ) : (
                   <RefreshCw size={13} />
@@ -91,9 +111,9 @@ export const HotelbedsSyncPanel: React.FC = () => {
                 type="button"
                 disabled={loading}
                 onClick={() => runSync('AE')}
-                className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
+                className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
               >
-                {loading && activeCountry === 'AE' ? (
+                {loading && activeTarget === 'AE' ? (
                   <Loader2 size={13} className="animate-spin" />
                 ) : (
                   <RefreshCw size={13} />
@@ -113,10 +133,14 @@ export const HotelbedsSyncPanel: React.FC = () => {
               <div className="p-3 rounded-xl border bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-xs space-y-2">
                 <div className="flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-300">
                   <CheckCircle2 size={15} />
-                  <span>Sync Response ({activeCountry})</span>
+                  <span>Sync Response ({activeTarget === 'ALL' ? 'Global' : activeTarget})</span>
                 </div>
 
                 <dl className="space-y-1 text-[11px] font-mono">
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500 dark:text-slate-400">pagesProcessed:</dt>
+                    <dd className="font-semibold text-slate-900 dark:text-white">{result.pagesProcessed}</dd>
+                  </div>
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500 dark:text-slate-400">recordsSynced:</dt>
                     <dd className="font-semibold text-slate-900 dark:text-white">{result.recordsSynced}</dd>
@@ -137,11 +161,11 @@ export const HotelbedsSyncPanel: React.FC = () => {
                   </div>
                 </dl>
 
-                {result.hasMore && result.nextFrom !== null && activeCountry && (
+                {result.hasMore && result.nextFrom !== null && activeTarget && (
                   <button
                     type="button"
                     disabled={loading}
-                    onClick={() => runSync(activeCountry, result.nextFrom!)}
+                    onClick={() => runSync(activeTarget, result.nextFrom!)}
                     className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                   >
                     <span>Continue from {result.nextFrom}</span>

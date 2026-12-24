@@ -316,7 +316,9 @@ serve(async (req: Request) => {
       {
         error: {
           code: "INVALID_DESTINATION",
-          message: "Could not resolve a valid Hotelbeds destination code. Please select a synchronized destination.",
+          message: destinationName
+            ? `Hotel availability is currently unavailable for "${destinationName}". We could not find a supported Hotelbeds destination.`
+            : "Hotel availability is currently unavailable for this destination. Please choose a supported city.",
         },
       },
       400
