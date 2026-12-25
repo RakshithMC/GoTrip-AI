@@ -17,7 +17,9 @@ import { mapOfferToFlightOptions } from '../services/flightService';
 import { buildDestinationContext } from '../services/destinationContext';
 import { FlightSummaryCard } from './FlightSummaryCard';
 import { HotelAvailabilityCard } from './HotelAvailabilityCard';
+import { TravelInsuranceCard } from './TravelInsuranceCard';
 import { BudgetBreakdownCard } from './BudgetBreakdownCard';
+import { TravelInsuranceQuote } from '../services/travelInsuranceService';
 import { SelectedHotelState } from '../services/hotelRecommendationService';
 import { getLearnedPreferenceProfile, LearnedPreferenceProfile } from '../services/preferenceLearningService';
 import { resolveSmartDestination, ResolvedDestination } from '../services/smartDestinationResolver';
@@ -930,6 +932,7 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
 
   const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
   const [selectedHotel, setSelectedHotel] = useState<SelectedHotelState | null>(null);
+  const [selectedInsurance, setSelectedInsurance] = useState<TravelInsuranceQuote | null>(null);
   const [learnedPreferences, setLearnedPreferences] = useState<LearnedPreferenceProfile | null>(null);
   const [isConfirming, setIsConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
@@ -1020,7 +1023,8 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
     theme: 'Relax',
     needsFlight: true,
     needsAccommodation: true,
-    needsItinerary: true
+    needsItinerary: true,
+    needsInsurance: true
   });
 
   // Single authoritative Origin & Destination contexts derived from AI Planner inputs
@@ -1042,6 +1046,7 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
   const tabs = ['Overview'];
   if (tripInput.needsItinerary || (tripResult?.itinerary && tripResult.itinerary.length > 0)) tabs.push('Itinerary');
   if (tripInput.needsAccommodation || tripResult?.hotel) tabs.push('Accommodation');
+  if (tripInput.needsInsurance) tabs.push('Travel Insurance');
   if (tripInput.needsFlight || tripResult?.visa || (tripResult?.flights && (tripResult.flights.outbound?.length > 0 || tripResult.flights.return?.length > 0))) tabs.push('Visa');
 
   useEffect(() => {
@@ -1049,6 +1054,7 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
       if (initialPlan) {
         setTripResult(initialPlan);
         setSelectedHotel(null);
+        setSelectedInsurance(null);
         setLiveEstimatedCost(null);
         setStep('result');
         savePlannerSessionSnapshot(createEmptyPlannerSession(tripInput, initialPlan));
@@ -1064,6 +1070,7 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
         setStep('input');
         setTripResult(null);
         setSelectedHotel(null);
+        setSelectedInsurance(null);
         setLiveEstimatedCost(null);
         clearPlannerSessionSnapshot();
         setActiveTab('Overview');
@@ -1675,11 +1682,12 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
                             {/* Row 4: Travel Needs */}
                             <div className="space-y-2">
                                 <h3 className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest pl-1">Travel Needs</h3>
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                                     {[
                                         { key: 'needsItinerary', label: 'Itinerary' },
                                         { key: 'needsFlight', label: 'Book Flight' },
                                         { key: 'needsAccommodation', label: 'Book Accommodation' },
+                                        { key: 'needsInsurance', label: 'Travel Insurance' },
                                     ].map((item) => {
                                         const checked = Boolean((tripInput as any)[item.key]);
                                         return (
@@ -2088,6 +2096,22 @@ export const SmartPlan: React.FC<SmartPlanProps> = ({
                                             itinerary={tripResult.itinerary || []}
                                             selectedHotel={selectedHotel}
                                             onSelectHotel={setSelectedHotel}
+                                        />
+                                    </div>
+                                    </div>
+
+                                <div className={activeTab === 'Travel Insurance' ? 'block' : 'hidden'}>
+                                    <div className="animate-fade-in bg-slate-50 dark:bg-slate-950 max-w-6xl mx-auto p-0 md:p-4">
+                                        <TravelInsuranceCard
+                                            destinationName={destinationContext?.displayName || tripResult.destination}
+                                            destinationCountry={destinationContext?.countryName}
+                                            departureDate={tripInput.startDate}
+                                            returnDate={tripInput.endDate}
+                                            travelers={tripInput.travelers || tripResult.travelers || 1}
+                                            tripTheme={tripInput.theme}
+                                            targetCurrency={userProfile.currency || 'INR'}
+                                            selectedQuote={selectedInsurance}
+                                            onSelectQuote={setSelectedInsurance}
                                         />
                                     </div>
                                     </div>

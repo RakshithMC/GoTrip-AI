@@ -180,6 +180,7 @@ export interface DreamTripInput {
   needsItinerary?: boolean;
   needsAccommodation?: boolean;
   needsFlight?: boolean;
+  needsInsurance?: boolean;
 }
 
 export interface FlightOption {
